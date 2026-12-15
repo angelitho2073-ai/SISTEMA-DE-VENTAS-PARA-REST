@@ -198,7 +198,6 @@
     let lastSyncedState = null;
     let cloudConnected = false;
     let pendingSaves = 0;
-    let cashRegisterKnown = false; // ¿llegó el estado real de la caja? (la nube puede no enviarlo a meseros)
     let discardQueuedSaves = false;
     let saveQueue = Promise.resolve();
     let cloudPollBusy = false;
@@ -496,7 +495,6 @@
         paymentMethods: Array.from(new Set([...DEFAULT_STATE.paymentMethods, ...((parsed && Array.isArray(parsed.paymentMethods)) ? parsed.paymentMethods : [])])),
         expenseCategories: Array.from(new Set([...DEFAULT_STATE.expenseCategories, ...((parsed && Array.isArray(parsed.expenseCategories)) ? parsed.expenseCategories : [])]))
       };
-      cashRegisterKnown = Boolean(parsed && parsed.cashRegister && parsed.cashRegister.version === 2);
       // Las versiones anteriores mantenían Caja abierta automáticamente. Exigimos una apertura explícita.
       if (!parsed || !parsed.cashRegister || parsed.cashRegister.version !== 2) {
         next.cashRegister = {
@@ -1210,12 +1208,12 @@
       render();
     }
 
-    // Bloquea el cobro solo si sabemos que la caja está cerrada. Si a este equipo no le llegó el estado
-    // de la caja (la nube no se lo envía a meseros), deja cobrar y la nube confirma o rechaza el cobro.
+    // Bloquea el cobro solo donde se conoce el estado real de la caja (admin y caja). La nube envía a los
+    // meseros una caja de relleno siempre "cerrada", así que en su equipo la nube confirma o rechaza el cobro.
     function cashRegisterBlocksCharging() {
       if (state.cashRegister.isOpen) return false;
       const seesCash = Boolean(currentUser && ["admin", "caja"].includes(currentUser.role));
-      return seesCash || cashRegisterKnown;
+      return seesCash;
     }
 
     function openCheckout(tableId) {
