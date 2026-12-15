@@ -754,6 +754,7 @@
           verifyCurrentUserAccess();
           persistLocalState();
           render();
+          try { autoPrintNewComandas(); } catch (printError) {}
         }
       } catch (error) {
         if (error.status === 401) {
@@ -1278,6 +1279,105 @@
       render();
       showToast(`${sale.tableName} cobrada: ${money(total)} (${sale.method}).`, "success");
       showSaleTicket(sale);
+      if (getPrintPrefs().autoTicket) window.setTimeout(() => printSaleTicket(sale.id), 250);
+    }
+
+
+    // ===== Impresión de comandas y precuentas (preferencias por equipo) =====
+    const PRINT_PREFS_KEY = "nortenito_print_prefs_v1";
+    const PRINTED_KDS_KEY = "nortenito_printed_kds_v1";
+    function getPrintPrefs() {
+      try { return { autoComanda: false, autoTicket: false, ...(JSON.parse(localStorage.getItem(PRINT_PREFS_KEY) || "{}")) }; }
+      catch (e) { return { autoComanda: false, autoTicket: false }; }
+    }
+    function getPrintedKds() {
+      try { return new Set(JSON.parse(localStorage.getItem(PRINTED_KDS_KEY) || "[]")); } catch (e) { return new Set(); }
+    }
+    function markKdsPrinted(ids) {
+      try {
+        const set = getPrintedKds();
+        ids.forEach(id => set.add(id));
+        localStorage.setItem(PRINTED_KDS_KEY, JSON.stringify(Array.from(set).slice(-300)));
+      } catch (e) {}
+    }
+    function togglePrintPref(key) {
+      const prefs = getPrintPrefs();
+      prefs[key] = !prefs[key];
+      try { localStorage.setItem(PRINT_PREFS_KEY, JSON.stringify(prefs)); } catch (e) {}
+      if (key === "autoComanda" && prefs.autoComanda) {
+        // Las comandas que ya están en pantalla no se imprimen de golpe; solo las nuevas
+        markKdsPrinted((state.kitchenTickets || []).map(t => t.id));
+      }
+      showToast(prefs[key]
+        ? (key === "autoComanda" ? "Este equipo imprimirá cada comanda nueva que llegue a cocina." : "Este equipo imprimirá el ticket al confirmar cada cobro.")
+        : "Impresión automática desactivada en este equipo.", prefs[key] ? "success" : "info");
+      render();
+    }
+
+    function buildKitchenTicketHtml(t) {
+      const items = (t.items || []).map(i => `
+        <div style="font-size:16px;font-weight:800;margin:4px 0">${esc(i.qty)} x ${esc(i.name)}</div>
+        ${i.note ? `<div style="font-size:13px;font-weight:700;padding-left:12px">&gt;&gt; ${esc(i.note)}</div>` : ""}
+      `).join("");
+      return `
+        <div style="text-align:center">
+          <div style="font-size:13px">${esc(state.businessName)}</div>
+          <div style="font-size:18px;font-weight:900;letter-spacing:1px">COMANDA COCINA</div>
+          <div style="font-size:22px;font-weight:900;margin:4px 0">${esc(t.tableName)}</div>
+        </div>
+        <div style="border-top:1px dashed #000;margin:6px 0"></div>
+        <div style="display:flex;justify-content:space-between"><span>Mesero:</span><span>${esc(t.waiterName)}</span></div>
+        <div style="display:flex;justify-content:space-between"><span>Hora:</span><span>${esc(t.createdAt)}</span></div>
+        <div style="font-size:10px">${esc(t.id)}</div>
+        <div style="border-top:1px dashed #000;margin:6px 0"></div>
+        ${items}
+        <div style="border-top:1px dashed #000;margin:8px 0 0"></div>
+        <div style="text-align:center;font-size:11px;margin-top:4px">${(t.items || []).reduce((n, i) => n + (Number(i.qty) || 0), 0)} producto(s)</div>
+      `;
+    }
+
+    function printKitchenTicket(ticketId) {
+      const t = (state.kitchenTickets || []).find(x => x.id === ticketId);
+      if (!t) { showToast("No encontré esa comanda.", "warning"); return; }
+      markKdsPrinted([t.id]);
+      printHtml(buildKitchenTicketHtml(t), "ticket");
+    }
+
+    function printPreBill(tableId) {
+      const o = state.activeOrders[tableId];
+      if (!o || !o.items.length) { showToast("Esa mesa no tiene consumo para imprimir.", "warning"); return; }
+      const total = o.items.reduce((a, b) => a + (Number(b.price) || 0) * (Number(b.qty) || 0), 0);
+      const now = new Date();
+      printHtml(`
+        <div style="text-align:center">
+          <div style="font-size:15px;font-weight:800">${esc(state.businessName)}</div>
+          <div style="font-weight:800">PRECUENTA</div>
+          <div>${esc(o.tableName)} · ${now.toLocaleDateString("es-PE")} ${now.toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" })}</div>
+          <div>Atendió: ${esc(o.waiterName)}</div>
+        </div>
+        <div style="border-top:1px dashed #000;margin:6px 0"></div>
+        ${o.items.map(i => `<div style="display:flex;justify-content:space-between;gap:10px"><span>${esc(i.qty)} x ${esc(i.name)}</span><span style="white-space:nowrap">${money((Number(i.qty) || 0) * (Number(i.price) || 0))}</span></div>`).join("")}
+        <div style="border-top:1px dashed #000;margin:6px 0"></div>
+        <div style="display:flex;justify-content:space-between;font-weight:800;font-size:14px"><span>TOTAL</span><span>${money(total)}</span></div>
+        <div style="text-align:center;margin-top:8px;font-size:11px">Documento no válido como comprobante de pago</div>
+      `, "ticket");
+    }
+
+    let autoPrintBusy = false;
+    function autoPrintNewComandas() {
+      if (autoPrintBusy || !currentUser || !canManageKitchen() || !getPrintPrefs().autoComanda) return;
+      const printed = getPrintedKds();
+      const fresh = (state.kitchenTickets || []).filter(t => t.status === "pendiente" && !printed.has(t.id))
+        .sort((a, b) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0));
+      if (!fresh.length) return;
+      autoPrintBusy = true;
+      try {
+        fresh.forEach(t => markKdsPrinted([t.id]));
+        // varias comandas a la vez salen en una sola impresión, una tras otra
+        printHtml(fresh.map(buildKitchenTicketHtml).join('<div style="page-break-after:always;border-top:2px solid #000;margin:14px 0"></div>'), "ticket");
+      } finally {
+        autoPrintBusy = false;
+      }
     }
 
     function buildSaleTicketHtml(sale) {
@@ -2320,7 +2420,10 @@
               <h2 class="text-xl font-bold text-white">Pantalla de Cocina en Tiempo Real (KDS)</h2>
               <p class="text-xs text-slate-400">Los pedidos llegan automáticamente al ser enviados por los meseros</p>
             </div>
-            <span class="px-3 py-1 rounded-full bg-orange-600/20 text-orange-400 text-xs font-bold">${activeTickets.length} Comandas Activas</span>
+            <div class="flex items-center gap-2 flex-wrap justify-end">
+              <button onclick="togglePrintPref('autoComanda')" class="px-3 py-1.5 rounded-full text-xs font-bold border ${getPrintPrefs().autoComanda ? "bg-emerald-600/20 border-emerald-500 text-emerald-300" : "bg-slate-900 border-slate-700 text-slate-300"}" title="Solo en este equipo">🖨️ Auto-imprimir comandas: ${getPrintPrefs().autoComanda ? "SÍ" : "NO"}</button>
+              <span class="px-3 py-1 rounded-full bg-orange-600/20 text-orange-400 text-xs font-bold">${activeTickets.length} Comandas Activas</span>
+            </div>
           </div>
 
           ${activeTickets.length === 0 ? `
@@ -2353,6 +2456,7 @@
                   </div>
 
                   <div class="mt-4 pt-3 border-t border-slate-800 flex gap-2">
+                    <button onclick="printKitchenTicket('${esc(t.id)}')" title="Imprimir comanda" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 font-bold text-sm text-white">🖨️</button>
                     ${t.status === "pendiente" ? `
                       <button onclick="updateKitchenTicketStatus('${esc(t.id)}', 'preparando')" class="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 font-bold text-sm text-white">Empezar Preparación</button>
                     ` : ""}
@@ -2428,7 +2532,10 @@
           ` : ""}
 
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-            <h3 class="font-bold text-base text-white mb-3">Cuentas Abiertas por Cobrar (${openTables.length})</h3>
+            <div class="flex items-center justify-between gap-2 flex-wrap mb-3">
+              <h3 class="font-bold text-base text-white">Cuentas Abiertas por Cobrar (${openTables.length})</h3>
+              <button onclick="togglePrintPref('autoTicket')" class="px-3 py-1.5 rounded-full text-xs font-bold border ${getPrintPrefs().autoTicket ? "bg-emerald-600/20 border-emerald-500 text-emerald-300" : "bg-slate-900 border-slate-700 text-slate-300"}" title="Solo en este equipo">🖨️ Imprimir ticket al cobrar: ${getPrintPrefs().autoTicket ? "SÍ" : "NO"}</button>
+            </div>
             ${openTables.length === 0 ? `<div class="text-sm text-slate-500 py-4">No hay mesas abiertas pendientes de cobro.</div>` : `
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 ${openTables.map(o => {
@@ -2440,7 +2547,10 @@
                         <div class="text-xs text-slate-400">Mesero: ${esc(o.waiterName)} · ${o.items.length} ítems</div>
                         <div class="text-lg font-black text-orange-400 mt-1">S/ ${tot.toFixed(2)}</div>
                       </div>
-                      <button ${cashOpen ? `onclick="openCheckout('${o.tableId}')"` : "disabled"} class="px-4 py-2.5 rounded-xl ${cashOpen ? "bg-emerald-600 hover:bg-emerald-500" : "bg-slate-700 opacity-60"} font-bold text-xs text-white">${cashOpen ? "Cobrar" : "Caja cerrada"}</button>
+                      <div class="flex flex-col gap-1.5">
+                        <button ${cashOpen ? `onclick="openCheckout('${o.tableId}')"` : "disabled"} class="px-4 py-2.5 rounded-xl ${cashOpen ? "bg-emerald-600 hover:bg-emerald-500" : "bg-slate-700 opacity-60"} font-bold text-xs text-white">${cashOpen ? "Cobrar" : "Caja cerrada"}</button>
+                        ${o.items.length ? `<button onclick="printPreBill('${o.tableId}')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-200">🧾 Precuenta</button>` : ""}
+                      </div>
                     </div>
                   `;
                 }).join("")}
