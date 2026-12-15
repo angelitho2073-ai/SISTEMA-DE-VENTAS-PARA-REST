@@ -1830,6 +1830,45 @@
       render();
     }
 
+    // El admin puede cambiar nombre y rol de cualquier persona. Su propio rol de admin no se puede quitar
+    // desde su sesión, así el local nunca se queda sin administrador.
+    async function editStaffMember(userId) {
+      if (!isAdmin()) return;
+      const u = state.users.find(x => x.id === userId);
+      if (!u) return;
+      const isSelf = u.id === currentUser.id;
+      const roleOptions = [
+        { value: "mesero", label: "Mesero/a: toma pedidos" },
+        { value: "cocina", label: "Cocina: ve y despacha comandas" },
+        { value: "caja", label: "Caja: cobra y hace arqueo" },
+        { value: "admin", label: "Administrador: acceso total" }
+      ];
+      const fields = [{ name: "name", label: "Nombre", value: u.name, maxlength: 50 }];
+      if (!isSelf) fields.push({ name: "role", label: "Rol", type: "select", value: u.role, options: roleOptions });
+      const form = await uiDialog({
+        title: `Editar a ${u.name}`,
+        confirmText: "Guardar cambios",
+        fields,
+        validate: v => !v.name.trim() ? "Escribe el nombre." :
+          state.users.some(x => x.id !== u.id && x.name.trim().toLowerCase() === v.name.trim().toLowerCase()) ? "Ya hay otra persona con ese nombre." : ""
+      });
+      if (!form) return;
+      const current = state.users.find(x => x.id === userId);
+      if (!current) { showToast("Esa persona ya no está en el personal.", "warning"); return; }
+      const newName = form.name.trim();
+      const newRole = isSelf ? current.role : String(form.role || current.role).toLowerCase().trim();
+      if (!["mesero", "cocina", "caja", "admin"].includes(newRole)) { alert("Rol inválido. Debe ser: mesero, cocina, caja o admin."); return; }
+      if (newName === current.name && newRole === current.role) return;
+      const before = `${current.name} (${current.role.toUpperCase()})`;
+      current.name = newName;
+      current.role = newRole;
+      if (isSelf) currentUser = { ...currentUser, name: newName };
+      addLog(`Editó personal: ${before} → ${newName} (${newRole.toUpperCase()})`);
+      saveState();
+      render();
+      showToast(`Datos actualizados: ${newName} · ${newRole.toUpperCase()}`, "success");
+    }
+
     async function changeStaffPin(userId) {
       if (!isAdmin()) return;
       let user = state.users.find(u => u.id === userId);
@@ -2950,6 +2989,7 @@
                     <div class="text-xs text-slate-400 mt-0.5">PIN individual · Estado: <span class="${u.active ? "text-emerald-400" : "text-red-400"}">${u.active ? "Activo" : "Suspendido"}</span></div>
                   </div>
                   <div class="flex flex-wrap justify-end gap-1.5 shrink-0">
+                    <button onclick="editStaffMember('${esc(u.id)}')" aria-label="Editar nombre y rol de ${esc(u.name)}" class="px-2.5 py-1.5 rounded-lg bg-slate-700/60 hover:bg-slate-600 text-slate-200 text-xs font-semibold">✏️ Editar</button>
                     <button onclick="changeStaffPin('${esc(u.id)}')" class="px-2.5 py-1.5 rounded-lg bg-blue-600/20 text-blue-300 text-xs font-semibold">Cambiar PIN</button>
                     ${u.id !== currentUser.id ? `
                       <button onclick="toggleStaffActive('${esc(u.id)}')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold ${u.active ? "bg-amber-500/20 text-amber-300" : "bg-emerald-500/20 text-emerald-300"}">
