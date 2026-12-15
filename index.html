@@ -105,12 +105,65 @@
     @media (prefers-reduced-motion: reduce) {
       #app button, .pos-toast { animation: none !important; transition: none !important; }
     }
+
+    /* Ventanas propias (reemplazan prompt/confirm del navegador) */
+    #print-ticket-area { display: none; }
+    @media print { #print-ticket-area { display: block !important; } }
+    #dialog-root { position: fixed; inset: 0; z-index: 120; display: none; }
+    #dialog-root.is-open { display: block; }
+    .pos-dialog-backdrop {
+      position: absolute; inset: 0; background: rgb(3 8 15 / 78%); backdrop-filter: blur(3px);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+      animation: pos-fade .14s ease-out;
+    }
+    .pos-dialog {
+      width: min(440px, 100%); max-height: calc(100vh - 32px); overflow: auto;
+      background: #121d2c; border: 1px solid #2a3b50; border-radius: 22px; padding: 20px;
+      box-shadow: 0 30px 70px rgb(0 0 0 / 45%); color: #edf2f8; animation: pos-pop .16s ease-out;
+    }
+    .pos-dialog h3 { font-size: 17px; font-weight: 800; margin: 0 0 6px; color: #fff; }
+    .pos-dialog p.pos-dialog__msg { font-size: 13px; line-height: 1.55; color: #a9b6c6; margin: 0 0 14px; white-space: pre-line; }
+    .pos-dialog label { display: block; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #a9b6c6; margin: 12px 0 6px; }
+    .pos-dialog input, .pos-dialog select, .pos-dialog textarea {
+      width: 100%; padding: 11px 13px; border-radius: 12px; border: 1px solid #2f4259; background: #0a111c;
+      color: #fff; font-size: 15px; font-weight: 600; font-family: inherit; user-select: text;
+    }
+    .pos-dialog input:focus, .pos-dialog select:focus, .pos-dialog textarea:focus { outline: 3px solid rgb(230 107 53 / 50%); outline-offset: 1px; border-color: #e66b35; }
+    .pos-dialog .pos-dialog__hint { font-size: 11.5px; color: #8f9eb0; margin-top: 5px; }
+    .pos-dialog .pos-dialog__error { font-size: 12.5px; color: #ffb27a; margin-top: 12px; min-height: 1em; }
+    .pos-dialog__actions { display: flex; gap: 10px; margin-top: 18px; }
+    .pos-dialog__actions button {
+      flex: 1; padding: 12px 14px; border-radius: 14px; font-weight: 800; font-size: 14px; border: 1px solid transparent; cursor: pointer;
+    }
+    .pos-btn-ghost { background: #1a293b; color: #d6e0ec; border-color: #2f4259 !important; }
+    .pos-btn-primary { background: #c85525; color: #fff; }
+    .pos-btn-danger { background: #b4363a; color: #fff; }
+    .pos-btn-success { background: #0f8a5f; color: #fff; }
+    .pos-dialog__actions button:hover { filter: brightness(1.08); }
+    /* Vista previa del ticket */
+    .pos-ticket-paper {
+      background: #fffdf8; color: #111; font-family: "Courier New", ui-monospace, monospace; font-size: 12.5px;
+      line-height: 1.45; padding: 16px 14px 18px; border-radius: 6px; margin: 4px auto 0; width: min(320px, 100%);
+      box-shadow: 0 10px 28px rgb(0 0 0 / 35%); user-select: text;
+      -webkit-mask: radial-gradient(circle 5px at 50% 100%, transparent 98%, #000) 0 0 / 14px 100%;
+    }
+    .pos-ticket-paper .t-center { text-align: center; }
+    .pos-ticket-paper .t-row { display: flex; justify-content: space-between; gap: 10px; }
+    .pos-ticket-paper .t-sep { border-top: 1px dashed #555; margin: 7px 0; }
+    .pos-ticket-paper .t-big { font-size: 15px; font-weight: 800; }
+    .pos-ticket-paper .t-note { font-size: 11px; color: #444; padding-left: 14px; }
+    .pos-ticket-paper .t-void { text-align: center; font-weight: 800; color: #b00; border: 2px solid #b00; padding: 3px; margin: 6px 0; }
+    .pos-quick-cash { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .pos-quick-cash button { padding: 6px 10px; border-radius: 10px; background: #0a111c; border: 1px solid #2f4259; color: #d6e0ec; font-size: 12px; font-weight: 700; }
+    @keyframes pos-fade { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes pos-pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen select-none">
 
   <div id="app"></div>
-  <div id="print-ticket-area" class="hidden"></div>
+  <div id="print-ticket-area"></div>
+  <div id="dialog-root" aria-live="assertive"></div>
   <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
 
   <script>
@@ -177,6 +230,180 @@
     }
 
     window.alert = message => showToast(message, /^(no |solo |esta mesa |esa mesa |la caja |caja |tu perfil|ingresa |escribe |el pin |rol inválido|no se pudo|no hay )/i.test(String(message || "").trim()) ? "warning" : "info");
+
+
+    // ===== Utilidades seguras =====
+    function esc(value) {
+      return String(value ?? "").replace(/[&<>"'`]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "`": "&#96;" }[ch]));
+    }
+    function money(value) { return "S/ " + (Number(value) || 0).toFixed(2); }
+    function parseAmount(value) {
+      const n = parseFloat(String(value ?? "").replace(",", ".").replace(/[^\d.\-]/g, ""));
+      return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN;
+    }
+
+    // ===== Ventanas propias: funcionan en celular, PWA y navegadores integrados =====
+    let dialogQueue = Promise.resolve();
+    function uiDialog(options) {
+      const run = () => new Promise(resolve => {
+        const root = document.getElementById("dialog-root");
+        const fields = options.fields || [];
+        const previousFocus = document.activeElement;
+        root.innerHTML = "";
+        const backdrop = document.createElement("div");
+        backdrop.className = "pos-dialog-backdrop";
+        const box = document.createElement("form");
+        box.className = "pos-dialog";
+        box.setAttribute("role", "dialog");
+        box.setAttribute("aria-modal", "true");
+        box.noValidate = true;
+        const title = document.createElement("h3");
+        title.textContent = options.title || "Confirmar";
+        box.appendChild(title);
+        if (options.message) {
+          const msg = document.createElement("p");
+          msg.className = "pos-dialog__msg";
+          msg.textContent = options.message;
+          box.appendChild(msg);
+        }
+        const inputs = {};
+        fields.forEach(f => {
+          const id = "dlg_" + f.name;
+          const label = document.createElement("label");
+          label.htmlFor = id;
+          label.textContent = f.label || f.name;
+          box.appendChild(label);
+          let input;
+          if (f.type === "select") {
+            input = document.createElement("select");
+            (f.options || []).forEach(opt => {
+              const o = document.createElement("option");
+              const val = typeof opt === "object" ? opt.value : opt;
+              o.value = val;
+              o.textContent = typeof opt === "object" ? opt.label : opt;
+              if (String(val) === String(f.value ?? "")) o.selected = true;
+              input.appendChild(o);
+            });
+          } else if (f.type === "textarea") {
+            input = document.createElement("textarea");
+            input.rows = f.rows || 3;
+            input.value = f.value ?? "";
+          } else {
+            input = document.createElement("input");
+            input.type = f.type === "money" ? "text" : (f.type || "text");
+            if (f.type === "money") { input.inputMode = "decimal"; input.autocomplete = "off"; }
+            if (f.type === "pin") { input.type = "password"; input.inputMode = "numeric"; input.maxLength = 4; input.autocomplete = "new-password"; input.pattern = "\\d*"; }
+            input.value = f.value ?? "";
+            if (f.list && f.list.length) {
+              const dl = document.createElement("datalist");
+              dl.id = id + "_list";
+              f.list.forEach(v => { const o = document.createElement("option"); o.value = v; dl.appendChild(o); });
+              box.appendChild(dl);
+              input.setAttribute("list", dl.id);
+            }
+          }
+          input.id = id;
+          input.name = f.name;
+          if (f.placeholder) input.placeholder = f.placeholder;
+          if (f.maxlength) input.maxLength = f.maxlength;
+          box.appendChild(input);
+          if (f.hint) {
+            const hint = document.createElement("div");
+            hint.className = "pos-dialog__hint";
+            hint.textContent = f.hint;
+            box.appendChild(hint);
+          }
+          inputs[f.name] = input;
+        });
+        const error = document.createElement("div");
+        error.className = "pos-dialog__error";
+        if (fields.length) box.appendChild(error);
+        const actions = document.createElement("div");
+        actions.className = "pos-dialog__actions";
+        let cancelBtn = null;
+        if (options.cancelText !== false) {
+          cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.className = "pos-btn-ghost";
+          cancelBtn.textContent = options.cancelText || "Cancelar";
+          actions.appendChild(cancelBtn);
+        }
+        const okBtn = document.createElement("button");
+        okBtn.type = "submit";
+        okBtn.className = options.tone === "danger" ? "pos-btn-danger" : options.tone === "success" ? "pos-btn-success" : "pos-btn-primary";
+        okBtn.textContent = options.confirmText || "Aceptar";
+        actions.appendChild(okBtn);
+        box.appendChild(actions);
+        backdrop.appendChild(box);
+        root.appendChild(backdrop);
+        root.classList.add("is-open");
+
+        const close = value => {
+          document.removeEventListener("keydown", onKey, true);
+          root.classList.remove("is-open");
+          root.innerHTML = "";
+          try { previousFocus && previousFocus.focus && previousFocus.focus(); } catch (e) {}
+          resolve(value);
+        };
+        const onKey = e => {
+          if (e.key === "Escape") { e.preventDefault(); close(fields.length ? null : false); }
+        };
+        document.addEventListener("keydown", onKey, true);
+        if (cancelBtn) cancelBtn.addEventListener("click", () => close(fields.length ? null : false));
+        backdrop.addEventListener("mousedown", e => { if (e.target === backdrop) close(fields.length ? null : false); });
+        box.addEventListener("submit", e => {
+          e.preventDefault();
+          if (!fields.length) return close(true);
+          const values = {};
+          Object.keys(inputs).forEach(k => { values[k] = inputs[k].value; });
+          const problem = options.validate ? options.validate(values) : "";
+          if (problem) {
+            error.textContent = problem;
+            return;
+          }
+          close(values);
+        });
+        const first = fields.length ? inputs[fields[0].name] : okBtn;
+        try { first.focus(); if (first.select && fields.length && fields[0].type !== "select") first.select(); } catch (e) {}
+      });
+      const p = dialogQueue.then(run, run);
+      dialogQueue = p.catch(() => {});
+      return p;
+    }
+    function uiConfirm(message, opts = {}) {
+      return uiDialog({ title: opts.title || "¿Confirmas?", message, confirmText: opts.confirmText || "Sí, continuar", cancelText: opts.cancelText || "Volver", tone: opts.tone });
+    }
+    async function uiPrompt(message, value = "", opts = {}) {
+      const result = await uiDialog({
+        title: opts.title || "Ingresa el dato",
+        message: opts.message || "",
+        confirmText: opts.confirmText || "Guardar",
+        fields: [{ name: "v", label: message, value, type: opts.type, placeholder: opts.placeholder, maxlength: opts.maxlength, hint: opts.hint, list: opts.list }],
+        validate: opts.validate ? vals => opts.validate(vals.v) : null
+      });
+      return result ? result.v : null;
+    }
+    // Por si algún código antiguo aún llama prompt()/confirm(): no deben romper la app
+    window.addEventListener("error", e => {
+      if (/prompt\(\) is not supported|confirm\(\) is not supported/.test(String(e.message || ""))) {
+        showToast("Esta acción necesita una ventana que tu navegador bloquea. Actualiza la página.", "warning");
+      }
+    });
+
+    // ===== Impresión: un solo punto, limpia al terminar =====
+    function printHtml(html, mode = "ticket") {
+      const area = document.getElementById("print-ticket-area");
+      area.className = mode === "report" ? "report-print" : "";
+      area.innerHTML = html;
+      const cleanup = () => { area.innerHTML = ""; area.className = ""; window.removeEventListener("afterprint", cleanup); };
+      window.addEventListener("afterprint", cleanup);
+      try {
+        window.print();
+      } catch (error) {
+        cleanup();
+        showToast("Este navegador no permite imprimir desde aquí. Abre el sistema en Chrome o Edge para imprimir.", "warning");
+      }
+    }
 
     const DEFAULT_STATE = {
       businessName: "El Norteñito",
@@ -556,7 +783,7 @@
         alert("Escribe un código de 3 a 80 caracteres: letras minúsculas, números, guion o guion bajo.");
         return;
       }
-      if (!confirm("Se abrirá la sala " + roomId + " con carta, personal y configuración copiados, pero sin ventas, pedidos ni caja de prueba. ¿Continuar?")) return;
+      if (!(await uiConfirm("Se abrirá la sala " + roomId + " con carta, personal y configuración copiados, pero sin ventas, pedidos ni caja de prueba.", { title: "Crear sala limpia", confirmText: "Crear sala" }))) return;
       try {
         const result = await callSecureApi("clone_room", { targetRoomId: roomId });
         posSession = result.token;
@@ -864,7 +1091,8 @@
         return;
       }
       const total = order.items.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.qty || 0), 0);
-      if (!confirm(`¿Cancelar el borrador de ${order.tableName}? No se registrará una venta y la mesa quedará libre${total ? ` (S/ ${total.toFixed(2)})` : ""}.`)) return;
+      if (!(await uiConfirm(`No se registrará una venta y ${order.tableName} quedará libre${total ? ` (S/ ${total.toFixed(2)})` : ""}.`, { title: `¿Cancelar el borrador de ${order.tableName}?`, confirmText: "Cancelar borrador", cancelText: "Mantener", tone: "danger" }))) return;
+      if (!state.activeOrders[order.tableId]) return;
       const tableName = order.tableName;
       const waiterName = order.waiterName;
       delete state.activeOrders[order.tableId];
@@ -877,17 +1105,22 @@
       render();
     }
 
-    function setItemNote(itemUid) {
-      const order = state.activeOrders[selectedTableId];
+    async function setItemNote(itemUid) {
+      const tableId = selectedTableId;
+      const order = state.activeOrders[tableId];
       if (!order) return;
       const item = order.items.find(i => i.uid === itemUid);
       if (!item) return;
-      const note = prompt(`Nota para cocina (${item.name}):`, item.note || "");
-      if (note !== null) {
-        item.note = note.trim();
-        saveState();
-        render();
-      }
+      const note = await uiPrompt("Nota para cocina", item.note || "", {
+        title: item.name, placeholder: "Ej. sin cebolla, término medio, para llevar", maxlength: 120,
+        list: ["Sin cebolla", "Sin ají", "Poco picante", "Bien cocido", "Para llevar", "Sin hielo"]
+      });
+      if (note === null) return;
+      const fresh = state.activeOrders[tableId] && state.activeOrders[tableId].items.find(i => i.uid === itemUid);
+      if (!fresh) return;
+      fresh.note = note.trim().slice(0, 120);
+      saveState();
+      render();
     }
 
     async function sendOrderToKitchen() {
@@ -973,7 +1206,7 @@
       const subtotal = order.items.reduce((acc, i) => acc + i.price * i.qty, 0);
       checkoutModal = {
         tableId,
-        method: "Yape",
+        method: "Efectivo",
         receivedCash: subtotal.toFixed(2),
         opCode: "",
         methodDetail: "",
@@ -1001,8 +1234,8 @@
       const subtotal = order.items.reduce((acc, i) => acc + i.price * i.qty, 0);
       const discount = Math.max(0, Number(checkoutModal.discount) || 0);
       const total = Math.max(0, subtotal - discount);
-      const received = Number(checkoutModal.receivedCash);
-      const change = checkoutModal.method === "Efectivo" ? Math.max(0, received - total) : 0;
+      const received = checkoutModal.method === "Efectivo" ? parseAmount(checkoutModal.receivedCash) : total;
+      const change = checkoutModal.method === "Efectivo" ? Math.max(0, Math.round((received - total) * 100) / 100) : 0;
 
       if (checkoutModal.method === "Efectivo" && (!Number.isFinite(received) || received < total)) {
         alert("Ingresa un monto válido, igual o mayor al total a cobrar.");
@@ -1043,48 +1276,111 @@
       checkoutModal = null;
       saveState();
       render();
-      printSaleTicket(sale.id);
+      showToast(`${sale.tableName} cobrada: ${money(total)} (${sale.method}).`, "success");
+      showSaleTicket(sale);
+    }
+
+    function buildSaleTicketHtml(sale) {
+      const items = (sale.items || []).map(i => `
+        <div class="t-row" style="display:flex;justify-content:space-between;gap:10px"><span>${esc(i.qty)} x ${esc(i.name)}</span><span style="white-space:nowrap">${money((Number(i.qty) || 0) * (Number(i.price) || 0))}</span></div>
+        ${i.note ? `<div class="t-note" style="font-size:11px;padding-left:14px">* ${esc(i.note)}</div>` : ""}
+      `).join("");
+      const sep = `<div class="t-sep" style="border-top:1px dashed #000;margin:6px 0"></div>`;
+      const row = (a, b, strong) => `<div class="t-row" style="display:flex;justify-content:space-between;gap:10px${strong ? ";font-weight:800;font-size:14px" : ""}"><span>${a}</span><span style="white-space:nowrap;text-align:right">${b}</span></div>`;
+      const methodText = esc(sale.method) + (sale.methodDetail ? ` (${esc(sale.methodDetail)})` : "") + (sale.opCode ? ` Op: ${esc(sale.opCode)}` : "");
+      return `
+        <div class="t-center" style="text-align:center">
+          <div class="t-big" style="font-size:15px;font-weight:800">${esc(state.businessName)}</div>
+          <div>Comprobante interno de venta</div>
+          <div style="font-weight:700">${esc(sale.id)}</div>
+          <div>${esc(sale.date)} ${esc(sale.time)}</div>
+        </div>
+        ${sep}
+        ${row("Mesa:", esc(sale.tableName))}
+        ${row("Atendió:", esc(sale.waiterName))}
+        ${row("Cobró:", esc(sale.cashierName || ""))}
+        ${sep}
+        ${items}
+        ${sep}
+        ${row("Subtotal", money(sale.subtotal))}
+        ${Number(sale.discount) > 0 ? row("Descuento", "-" + money(sale.discount)) : ""}
+        ${row("TOTAL", money(sale.total), true)}
+        ${sep}
+        <div>Pago: ${methodText}</div>
+        ${sale.method === "Efectivo" ? row("Recibido", money(sale.received)) + row("Vuelto", money(sale.change)) : ""}
+        ${sale.status === "anulado" ? `<div class="t-void" style="text-align:center;font-weight:800;border:2px solid #000;padding:3px;margin:6px 0">ANULADO${sale.voidReason ? ": " + esc(sale.voidReason) : ""}</div>` : ""}
+        ${sep}
+        <div class="t-center" style="text-align:center">¡Gracias por preferir ${esc(state.businessName)}!</div>
+      `;
+    }
+
+    function saleTicketText(sale) {
+      const lines = [
+        `*${state.businessName}*`,
+        `Comprobante interno ${sale.id}`,
+        `${sale.date} ${sale.time} · ${sale.tableName}`,
+        "",
+        ...(sale.items || []).map(i => `${i.qty} x ${i.name} — ${money((Number(i.qty) || 0) * (Number(i.price) || 0))}`),
+        "",
+        Number(sale.discount) > 0 ? `Descuento: -${money(sale.discount)}` : null,
+        `*TOTAL: ${money(sale.total)}*`,
+        `Pago: ${sale.method}${sale.methodDetail ? " (" + sale.methodDetail + ")" : ""}`,
+        sale.method === "Efectivo" ? `Recibido: ${money(sale.received)} · Vuelto: ${money(sale.change)}` : null,
+        sale.status === "anulado" ? "ANULADO" : null,
+        "",
+        `¡Gracias por preferir ${state.businessName}!`
+      ];
+      return lines.filter(l => l !== null).join("\n");
+    }
+
+    function showSaleTicket(saleOrId) {
+      const sale = typeof saleOrId === "string" ? state.salesHistory.find(s => s.id === saleOrId) : saleOrId;
+      if (!sale) { showToast("No encontré ese comprobante.", "warning"); return; }
+      const root = document.getElementById("dialog-root");
+      root.innerHTML = `
+        <div class="pos-dialog-backdrop" data-close="1">
+          <div class="pos-dialog" role="dialog" aria-modal="true" aria-label="Ticket ${esc(sale.id)}" style="width:min(400px,100%)">
+            <h3>Ticket ${esc(sale.id)}</h3>
+            <p class="pos-dialog__msg" style="margin-bottom:10px">${sale.status === "anulado" ? "Esta boleta está anulada." : `${esc(sale.tableName)} · ${money(sale.total)} · ${esc(sale.method)}`}</p>
+            <div class="pos-ticket-paper">${buildSaleTicketHtml(sale)}</div>
+            <div class="pos-dialog__actions" style="flex-wrap:wrap">
+              <button type="button" class="pos-btn-primary" data-act="print">🖨️ Imprimir</button>
+              <button type="button" class="pos-btn-success" data-act="wa">WhatsApp</button>
+              <button type="button" class="pos-btn-ghost" data-act="close" style="flex-basis:100%">Listo</button>
+            </div>
+          </div>
+        </div>`;
+      root.classList.add("is-open");
+      const close = () => { root.classList.remove("is-open"); root.innerHTML = ""; document.removeEventListener("keydown", onKey, true); };
+      const onKey = e => { if (e.key === "Escape") close(); };
+      document.addEventListener("keydown", onKey, true);
+      root.querySelector('[data-act="close"]').onclick = close;
+      root.querySelector(".pos-dialog-backdrop").addEventListener("mousedown", e => { if (e.target.dataset.close) close(); });
+      root.querySelector('[data-act="print"]').onclick = () => printSaleTicket(sale.id);
+      root.querySelector('[data-act="wa"]').onclick = () => {
+        window.open("https://wa.me/?text=" + encodeURIComponent(saleTicketText(sale)), "_blank", "noopener");
+      };
+      const printBtn = root.querySelector('[data-act="print"]'); if (printBtn) printBtn.focus();
     }
 
     function printSaleTicket(saleId) {
       const sale = state.salesHistory.find(s => s.id === saleId);
       if (!sale) return;
-      const printArea = document.getElementById("print-ticket-area");
-      printArea.innerHTML = `
-        <div style="text-align:center; border-bottom:1px dashed #000; padding-bottom:6px; margin-bottom:6px;">
-          <strong style="font-size:15px;">${state.businessName}</strong><br/>
-          <span>Comprobante Interno: ${sale.id}</span><br/>
-          <span>${sale.date} ${sale.time} | ${sale.tableName}</span><br/>
-          <span>Atendido por: ${sale.waiterName}</span>
-        </div>
-        <div style="border-bottom:1px dashed #000; padding-bottom:6px; margin-bottom:6px;">
-          ${sale.items.map(i => `
-            <div style="display:flex; justify-content:space-between;">
-              <span>${i.qty}x ${i.name}</span>
-              <span>S/ ${(i.qty * i.price).toFixed(2)}</span>
-            </div>
-          `).join("")}
-        </div>
-        <div style="text-align:right;">
-          <div>Subtotal: S/ ${sale.subtotal.toFixed(2)}</div>
-          ${sale.discount > 0 ? `<div>Descuento: -S/ ${sale.discount.toFixed(2)}</div>` : ""}
-          <strong style="font-size:14px;">TOTAL: S/ ${sale.total.toFixed(2)}</strong><br/>
-          <div>Método: ${sale.method} ${sale.methodDetail ? `(${sale.methodDetail})` : ""} ${sale.opCode ? `(Op: ${sale.opCode})` : ""}</div>
-          ${sale.method === "Efectivo" ? `<div>Recibido: S/ ${sale.received.toFixed(2)} | Vuelto: S/ ${sale.change.toFixed(2)}</div>` : ""}
-        </div>
-        <div style="text-align:center; margin-top:8px;">¡Gracias por preferir El Norteñito!</div>
-      `;
-      printArea.classList.remove("hidden");
-      window.print();
-      printArea.classList.add("hidden");
+      printHtml(buildSaleTicketHtml(sale), "ticket");
     }
 
-    function voidSale(saleId) {
+    async function voidSale(saleId) {
       if (!isAdmin()) return;
-      const sale = state.salesHistory.find(s => s.id === saleId);
+      let sale = state.salesHistory.find(s => s.id === saleId);
       if (!sale || sale.status === "anulado") return;
-      const reason = prompt(`Motivo para anular la boleta ${sale.id} (S/ ${sale.total.toFixed(2)}):`);
+      const reason = await uiPrompt("Motivo de la anulación", "", {
+        title: `Anular ${sale.id} (${money(sale.total)})`, confirmText: "Anular boleta", maxlength: 140,
+        placeholder: "Ej. cobro duplicado, error de mesa",
+        validate: v => String(v || "").trim().length < 3 ? "Escribe un motivo (mínimo 3 letras)." : ""
+      });
       if (!reason || !reason.trim()) return;
+      sale = state.salesHistory.find(s => s.id === saleId);
+      if (!sale || sale.status === "anulado") return;
       sale.status = "anulado";
       sale.voidReason = reason.trim();
       addLog(`ANULÓ boleta ${sale.id} por S/ ${sale.total.toFixed(2)}. Motivo: ${reason.trim()}`);
@@ -1092,7 +1388,7 @@
       render();
     }
 
-    function addCashExpense() {
+    async function addCashExpense() {
       if (!currentUser || !["admin", "caja"].includes(currentUser.role)) {
         alert("Solo Administración o Caja puede registrar gastos.");
         return;
@@ -1102,14 +1398,23 @@
         return;
       }
       const categoryInput = document.getElementById("expense-category-input");
-      const category = (categoryInput && categoryInput.value) || "Otros";
-      const desc = prompt("Concepto del gasto de caja chica (ej. Hielo, Limones, Gas):");
-      if (!desc || !desc.trim()) return;
-      const amount = parseFloat(prompt("Monto gastado en Soles (ej. 15.50):"));
-      if (!Number.isFinite(amount) || amount <= 0) {
-        alert("Ingresa un monto mayor a cero.");
-        return;
-      }
+      const preset = (categoryInput && categoryInput.value) || "Otros";
+      const form = await uiDialog({
+        title: "Registrar gasto de caja chica",
+        message: "El monto se descuenta del efectivo esperado en caja.",
+        confirmText: "Registrar gasto",
+        fields: [
+          { name: "category", label: "Categoría", type: "select", options: state.expenseCategories || ["Otros"], value: preset },
+          { name: "desc", label: "Concepto", placeholder: "Ej. hielo, limones, gas", maxlength: 80 },
+          { name: "amount", label: "Monto (S/)", type: "money", placeholder: "0.00" }
+        ],
+        validate: v => !v.desc.trim() ? "Escribe el concepto del gasto." : !(parseAmount(v.amount) > 0) ? "Ingresa un monto mayor a cero." : ""
+      });
+      if (!form) return;
+      if (!state.cashRegister.isOpen) { alert("La caja se cerró mientras registrabas el gasto."); return; }
+      const category = form.category || "Otros";
+      const desc = form.desc.trim();
+      const amount = parseAmount(form.amount);
       state.cashRegister.expenses.unshift({
         id: "exp_" + Date.now(),
         timestamp: Date.now(),
@@ -1124,9 +1429,9 @@
       render();
     }
 
-    function addExpenseCategory() {
+    async function addExpenseCategory() {
       if (!currentUser || !["admin", "caja"].includes(currentUser.role)) return;
-      const category = prompt("Nombre de la nueva categoría de gasto (ej. Pago de personal):");
+      const category = await uiPrompt("Nombre de la categoría", "", { title: "Nueva categoría de gasto", placeholder: "Ej. Pago de personal", maxlength: 40 });
       if (!category || !category.trim()) return;
       const clean = category.trim().slice(0, 40);
       if (state.expenseCategories.some(c => c.toLowerCase() === clean.toLowerCase())) {
@@ -1139,7 +1444,7 @@
       render();
     }
 
-    function openCashRegister() {
+    async function openCashRegister() {
       if (!currentUser || !["admin", "caja"].includes(currentUser.role)) {
         alert("Solo Administración o Caja puede abrir la caja.");
         return;
@@ -1148,9 +1453,19 @@
         alert("La caja ya está abierta.");
         return;
       }
-      const openingCash = parseFloat(prompt("Fondo inicial de efectivo para esta caja (S/):", "0.00"));
+      const openingRaw = await uiPrompt("Fondo inicial en efectivo (S/)", "0.00", {
+        title: "Abrir caja", message: "Cuenta el sencillo con el que empiezas el turno.", confirmText: "Abrir caja", type: "money",
+        validate: v => { const n = parseAmount(v); return !Number.isFinite(n) || n < 0 ? "Ingresa un monto válido, igual o mayor a cero." : ""; }
+      });
+      if (openingRaw === null) return;
+      const openingCash = parseAmount(openingRaw);
       if (!Number.isFinite(openingCash) || openingCash < 0) {
         alert("Ingresa un fondo inicial válido, igual o mayor a cero.");
+        return;
+      }
+      if (state.cashRegister.isOpen) {
+        alert("La caja ya fue abierta desde otro equipo.");
+        render();
         return;
       }
       const openedAtMs = Date.now();
@@ -1169,13 +1484,38 @@
       render();
     }
 
-    function closeCashShift() {
+    function expectedCashNow() {
+      const openedAtMs = Number(state.cashRegister.openedAtMs) || 0;
+      const firstClosure = state.cashClosures.length === 0;
+      const cashSales = state.salesHistory.filter(s => s.status === "pagado" && s.method === "Efectivo" && (
+        Number.isFinite(Number(s.timestamp)) ? Number(s.timestamp) >= openedAtMs : firstClosure
+      ));
+      const totalCash = cashSales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0);
+      const totalExp = (state.cashRegister.expenses || []).reduce((sum, exp) => sum + (Number(exp.amount) || 0), 0);
+      return (Number(state.cashRegister.openingCash) || 0) + totalCash - totalExp;
+    }
+
+    async function closeCashShift() {
       if (!currentUser || !["admin", "caja"].includes(currentUser.role)) {
         alert("Solo Administración o Caja puede realizar el arqueo.");
         return;
       }
       if (!state.cashRegister.isOpen) {
         alert("La caja ya está cerrada. Usa Abrir / Iniciar Caja antes de cerrar.");
+        return;
+      }
+      const pendingTables = Object.values(state.activeOrders || {}).filter(o => o && o.items && o.items.length).length;
+      const expectedPreview = expectedCashNow();
+      const countedRaw = await uiPrompt("Efectivo contado físicamente (S/)", expectedPreview.toFixed(2), {
+        title: "Arqueo y cierre de caja",
+        message: `Efectivo esperado en caja: ${money(expectedPreview)}.` + (pendingTables ? `\nOjo: hay ${pendingTables} mesa(s) con cuenta abierta sin cobrar.` : ""),
+        confirmText: "Cerrar caja", type: "money",
+        validate: v => { const n = parseAmount(v); return !Number.isFinite(n) || n < 0 ? "Ingresa el efectivo contado, igual o mayor a cero." : ""; }
+      });
+      if (countedRaw === null) return;
+      if (!state.cashRegister.isOpen) {
+        alert("La caja ya fue cerrada desde otro equipo.");
+        render();
         return;
       }
       const openedAtMs = Number(state.cashRegister.openedAtMs) || 0;
@@ -1196,7 +1536,7 @@
       const totalExp = expenses.reduce((sum, exp) => sum + exp.amount, 0);
       const expectedCash = (Number(state.cashRegister.openingCash) || 0) + totalCash - totalExp;
 
-      const counted = parseFloat(prompt(`Arqueo de Efectivo.\nEfectivo esperado en caja: S/ ${expectedCash.toFixed(2)}\nIngresa el efectivo contado físico:`, expectedCash.toFixed(2)));
+      const counted = parseAmount(countedRaw);
       if (!Number.isFinite(counted) || counted < 0) {
         alert("Ingresa el efectivo contado, igual o mayor a cero.");
         return;
@@ -1250,24 +1590,24 @@
     function printCashClosureReport(closureId) {
       const closure = state.cashClosures.find(c => c.id === closureId);
       if (!closure) return;
-      const paymentRows = (closure.paymentBreakdown || []).map(p => `<tr><td>${p.method}</td><td>${p.count}</td><td style="text-align:right">S/ ${(Number(p.total) || 0).toFixed(2)}</td></tr>`).join("");
-      const expenseRows = (closure.expenses || []).map(e => `<tr><td>${e.time || "—"}</td><td>${e.category || "Otros"}</td><td>${e.desc || "Gasto"}</td><td>${e.user || "—"}</td><td style="text-align:right">S/ ${(Number(e.amount) || 0).toFixed(2)}</td></tr>`).join("");
-      const itemRows = (closure.itemSummary || []).map(i => `<tr><td>${i.name}</td><td>${i.qty}</td><td style="text-align:right">S/ ${(Number(i.total) || 0).toFixed(2)}</td></tr>`).join("");
+      const paymentRows = (closure.paymentBreakdown || []).map(p => `<tr><td>${esc(p.method)}</td><td>${p.count}</td><td style="text-align:right">S/ ${(Number(p.total) || 0).toFixed(2)}</td></tr>`).join("");
+      const expenseRows = (closure.expenses || []).map(e => `<tr><td>${e.time || "—"}</td><td>${esc(e.category || "Otros")}</td><td>${esc(e.desc || "Gasto")}</td><td>${esc(e.user || "—")}</td><td style="text-align:right">S/ ${(Number(e.amount) || 0).toFixed(2)}</td></tr>`).join("");
+      const itemRows = (closure.itemSummary || []).map(i => `<tr><td>${esc(i.name)}</td><td>${i.qty}</td><td style="text-align:right">S/ ${(Number(i.total) || 0).toFixed(2)}</td></tr>`).join("");
       const saleSections = (closure.sales || []).map(s => `
         <section style="border-top:1px dashed #777;padding:6px 0">
-          <strong>${s.id} · ${s.date || ""} ${s.time || ""}</strong><br/>
-          ${s.tableName || ""} · Mesero: ${s.waiterName || "—"} · Caja: ${s.cashierName || "—"}<br/>
-          ${(s.items || []).map(i => `<div>${i.qty} × ${i.name} — S/ ${((Number(i.qty) || 0) * (Number(i.price) || 0)).toFixed(2)}${i.note ? ` (${i.note})` : ""}</div>`).join("")}
-          <div>Pago: ${s.method || "—"}${s.methodDetail ? ` · ${s.methodDetail}` : ""}${s.opCode ? ` · Ref: ${s.opCode}` : ""} · Total: S/ ${(Number(s.total) || 0).toFixed(2)}</div>
+          <strong>${esc(s.id)} · ${s.date || ""} ${s.time || ""}</strong><br/>
+          ${esc(s.tableName || "")} · Mesero: ${esc(s.waiterName || "—")} · Caja: ${esc(s.cashierName || "—")}<br/>
+          ${(s.items || []).map(i => `<div>${i.qty} × ${esc(i.name)} — S/ ${((Number(i.qty) || 0) * (Number(i.price) || 0)).toFixed(2)}${i.note ? ` (${esc(i.note)})` : ""}</div>`).join("")}
+          <div>Pago: ${esc(s.method || "—")}${s.methodDetail ? ` · ${esc(s.methodDetail)}` : ""}${s.opCode ? ` · Ref: ${esc(s.opCode)}` : ""} · Total: S/ ${(Number(s.total) || 0).toFixed(2)}</div>
         </section>
       `).join("");
       const printArea = document.getElementById("print-ticket-area");
       printArea.innerHTML = `
         <div style="text-align:center;border-bottom:1px solid #000;padding-bottom:8px;margin-bottom:8px">
-          <h1 style="font-size:18px;margin:0">${state.businessName}</h1>
-          <strong>REPORTE DETALLADO DE CAJA · ${closure.id}</strong><br/>
-          Apertura: ${closure.openedAt || "—"} (${closure.openedBy || "—"})<br/>
-          Cierre: ${closure.date} (${closure.closedBy})
+          <h1 style="font-size:18px;margin:0">${esc(state.businessName)}</h1>
+          <strong>REPORTE DETALLADO DE CAJA · ${esc(closure.id)}</strong><br/>
+          Apertura: ${closure.openedAt || "—"} (${esc(closure.openedBy || "—")})<br/>
+          Cierre: ${closure.date} (${esc(closure.closedBy)})
         </div>
         <h2>Resumen de ventas (${closure.receiptCount || 0} comprobantes)</h2>
         <table style="width:100%;border-collapse:collapse"><thead><tr><th align="left">Medio</th><th>Cant.</th><th align="right">Total</th></tr></thead><tbody>${paymentRows}</tbody></table>
@@ -1288,20 +1628,19 @@
         <h2>Detalle de cada venta</h2>${saleSections || `<p>Sin ventas registradas.</p>`}
         <footer style="border-top:1px solid #000;margin-top:10px;padding-top:6px;text-align:center">Fin del reporte · ${new Date(closure.closedAtMs).toLocaleString("es-PE")}</footer>
       `;
-      printArea.classList.remove("hidden");
-      printArea.classList.add("report-print");
-      window.print();
-      printArea.classList.remove("report-print");
-      printArea.classList.add("hidden");
+      const reportHtml = printArea.innerHTML;
+      printArea.innerHTML = "";
+      printHtml(reportHtml, "report");
     }
 
-    function toggleWorkShift() {
+    async function toggleWorkShift() {
       if (!isAdmin()) return;
       const nextState = !state.shiftActive;
       const msg = nextState
         ? "¿Deseas ABRIR la jornada laboral de El Norteñito? Todo el personal activo podrá volver a ingresar."
         : "¿Deseas CORTAR / CERRAR la jornada laboral ahora? Se bloqueará el acceso inmediato a meseros, cocina y caja hasta que vuelvas a abrir turno.";
-      if (!confirm(msg)) return;
+      if (!(await uiConfirm(msg, { title: nextState ? "Abrir jornada" : "Cortar acceso", confirmText: nextState ? "Abrir jornada" : "Cortar acceso", tone: nextState ? "success" : "danger" }))) return;
+      if (state.shiftActive === nextState) { render(); return; }
       state.shiftActive = nextState;
       state.shiftLastChanged = new Date().toLocaleString("es-PE");
       addLog(nextState ? "ABRIÓ la jornada laboral del local" : "CORTÓ / DESACTIVÓ el acceso de jornada laboral");
@@ -1309,16 +1648,37 @@
       render();
     }
 
-    function addStaffMember() {
+    function weakPinReason(pin) {
+      if (/^(\d)\1{3}$/.test(pin)) return "Evita PIN con el mismo número repetido (ej. 1111).";
+      if (["1234", "4321", "0123", "2580", "0000"].includes(pin)) return "Ese PIN es muy fácil de adivinar. Elige otro.";
+      return "";
+    }
+
+    async function addStaffMember() {
       if (!isAdmin()) return;
-      const name = prompt("Nombre completo de la trabajadora o trabajador:");
-      if (!name || !name.trim()) return;
-      const role = prompt("Rol exacto (escribe: mesero, cocina, caja o admin):", "mesero");
+      const form = await uiDialog({
+        title: "Nuevo mesero / personal",
+        confirmText: "Crear acceso",
+        fields: [
+          { name: "name", label: "Nombre", placeholder: "Ej. Rosa (Mesera 3)", maxlength: 50 },
+          { name: "role", label: "Rol", type: "select", value: "mesero", options: [
+            { value: "mesero", label: "Mesero/a: toma pedidos" },
+            { value: "cocina", label: "Cocina: ve y despacha comandas" },
+            { value: "caja", label: "Caja: cobra y hace arqueo" },
+            { value: "admin", label: "Administrador: acceso total" }
+          ] },
+          { name: "pin", label: "PIN de 4 dígitos", type: "pin", placeholder: "••••", hint: "Será su clave personal para entrar." }
+        ],
+        validate: v => !v.name.trim() ? "Escribe el nombre." : !/^\d{4}$/.test(v.pin.trim()) ? "El PIN debe tener exactamente 4 números." : weakPinReason(v.pin.trim())
+      });
+      if (!form) return;
+      const name = form.name;
+      const role = form.role;
+      const pin = form.pin;
       if (!["mesero", "cocina", "caja", "admin"].includes((role || "").toLowerCase().trim())) {
         alert("Rol inválido. Debe ser: mesero, cocina, caja o admin.");
         return;
       }
-      const pin = prompt("Asigna un PIN de 4 dígitos para su ingreso (ej. 6666):");
       if (!pin || !/^\d{4}$/.test(pin.trim())) {
         alert("El PIN debe tener exactamente 4 números.");
         return;
@@ -1339,12 +1699,17 @@
       render();
     }
 
-    function changeStaffPin(userId) {
+    async function changeStaffPin(userId) {
       if (!isAdmin()) return;
-      const user = state.users.find(u => u.id === userId);
+      let user = state.users.find(u => u.id === userId);
       if (!user) return;
-      const pin = prompt(`Nuevo PIN de 4 dígitos para ${user.name}:`);
+      const pin = await uiPrompt("Nuevo PIN de 4 dígitos", "", {
+        title: `Cambiar PIN de ${user.name}`, type: "pin", confirmText: "Cambiar PIN",
+        validate: v => !/^\d{4}$/.test(String(v || "").trim()) ? "El PIN debe tener exactamente 4 números." : weakPinReason(String(v).trim())
+      });
       if (pin === null) return;
+      user = state.users.find(u => u.id === userId);
+      if (!user) return;
       const cleanPin = pin.trim();
       if (!/^\d{4}$/.test(cleanPin)) {
         alert("El PIN debe tener exactamente 4 números.");
@@ -1506,23 +1871,37 @@
       render();
     }
 
-    function deleteStaffMember(userId) {
+    async function deleteStaffMember(userId) {
       if (!isAdmin()) return;
       const u = state.users.find(x => x.id === userId);
       if (!u || u.id === currentUser.id) return;
-      if (!confirm(`¿Eliminar definitivamente a "${u.name}" del portal (por renuncia o baja)?\nSe revocará su PIN y cerrará su acceso al instante.`)) return;
+      if (!(await uiConfirm(`Se revocará su PIN y se cerrará su acceso al instante. Si solo es temporal, usa "Pausar".`, { title: `¿Eliminar a ${u.name}?`, confirmText: "Eliminar acceso", tone: "danger" }))) return;
+      if (!state.users.some(x => x.id === userId)) return;
       state.users = state.users.filter(x => x.id !== userId);
       addLog(`ELIMINÓ DEFINITIVAMENTE del portal a ${u.name} (${u.role})`);
       saveState();
       render();
     }
 
-    function addMenuProduct() {
+    async function addMenuProduct() {
       if (!isAdmin()) return;
-      const name = prompt("Nombre del plato o bebida:");
-      if (!name || !name.trim()) return;
-      const category = prompt("Categoría (ej. Platos de Fondo, Marinos y Entradas, Bebidas, Piqueos):", "Platos de Fondo");
-      const price = parseFloat(prompt("Precio en Soles (ej. 25.00):"));
+      const categories = Array.from(new Set(state.menu.map(p => p.category).filter(Boolean)));
+      const form = await uiDialog({
+        title: "Agregar plato o bebida",
+        confirmText: "Agregar a la carta",
+        fields: [
+          { name: "name", label: "Nombre", placeholder: "Ej. Seco de Cabrito", maxlength: 60 },
+          { name: "category", label: "Categoría", value: categories[0] || "Platos de Fondo", list: categories, maxlength: 40, hint: "Elige una existente o escribe una nueva." },
+          { name: "price", label: "Precio (S/)", type: "money", placeholder: "0.00" }
+        ],
+        validate: v => !v.name.trim() ? "Escribe el nombre del plato." :
+          state.menu.some(p => p.name.trim().toLowerCase() === v.name.trim().toLowerCase()) ? "Ya existe un plato con ese nombre." :
+          !(parseAmount(v.price) > 0) ? "Ingresa un precio mayor a cero." : ""
+      });
+      if (!form) return;
+      const name = form.name;
+      const category = form.category;
+      const price = parseAmount(form.price);
       if (isNaN(price) || price <= 0) return;
       state.menu.push({
         id: "p_" + Date.now(),
@@ -1546,11 +1925,22 @@
       render();
     }
 
-    function addNewTable() {
+    async function addNewTable() {
       if (!isAdmin()) return;
-      const name = prompt("Nombre de la nueva mesa (ej. Mesa 9, Terraza 3):");
-      if (!name || !name.trim()) return;
-      const zone = prompt("Zona (ej. Salón, Terraza, Barra, Delivery / Llevar):", "Salón");
+      const zones = Array.from(new Set(state.tables.map(t => t.zone).filter(Boolean)));
+      const form = await uiDialog({
+        title: "Agregar mesa",
+        confirmText: "Agregar mesa",
+        fields: [
+          { name: "name", label: "Nombre", value: "Mesa " + (state.tables.filter(t => /^mesa\s+\d+/i.test(t.name)).length + 1), maxlength: 30 },
+          { name: "zone", label: "Zona", value: zones[0] || "Salón", list: zones, maxlength: 30 }
+        ],
+        validate: v => !v.name.trim() ? "Escribe el nombre de la mesa." :
+          state.tables.some(t => t.name.trim().toLowerCase() === v.name.trim().toLowerCase()) ? "Ya existe una mesa con ese nombre." : ""
+      });
+      if (!form) return;
+      const name = form.name;
+      const zone = form.zone;
       state.tables.push({
         id: "m_" + Date.now(),
         name: name.trim(),
@@ -1615,7 +2005,7 @@
               <div class="flex items-center gap-3 pb-4 border-b border-slate-800">
                 ${renderBrandMark("w-10 h-10 text-sm shrink-0")}
                 <div>
-                  <h1 class="font-bold text-sm text-white leading-tight">${state.businessName}</h1>
+                  <h1 class="font-bold text-sm text-white leading-tight">${esc(state.businessName)}</h1>
                   <span class="text-xs px-2 py-0.5 rounded-full ${state.shiftActive ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400"}">
                     ${state.shiftActive ? "● Jornada Activa" : "● Jornada Cerrada"}
                   </span>
@@ -1632,7 +2022,7 @@
             <div class="pt-4 border-t border-slate-800 space-y-2">
               <div class="bg-slate-800/70 rounded-xl p-3">
                 <div class="text-xs text-slate-400">Sesión actual</div>
-                <div class="font-semibold text-sm text-white">${currentUser.name}</div>
+                <div class="font-semibold text-sm text-white">${esc(currentUser.name)}</div>
                 <div class="text-xs text-orange-400 uppercase font-bold">${currentUser.role}</div>
               </div>
               <button onclick="logout()" class="w-full py-2.5 rounded-xl bg-red-600/20 hover:bg-red-600/30 text-red-400 font-semibold text-sm transition">
@@ -1646,7 +2036,7 @@
               <div class="flex items-center gap-2">
                 ${renderBrandMark("w-8 h-8 text-[10px] shrink-0")}
                 <div>
-                  <div class="font-bold text-sm leading-none">${currentUser.name}</div>
+                  <div class="font-bold text-sm leading-none">${esc(currentUser.name)}</div>
                   <div class="text-[11px] ${state.shiftActive ? "text-emerald-400" : "text-red-400"}">
                     ${state.shiftActive ? "● Turno Activo" : "● Turno Cortado"} · ${currentUser.role.toUpperCase()}
                   </div>
@@ -1689,7 +2079,7 @@
         const active = activeTab === item.id;
         if (isMobile) {
           return `
-            <button onclick="activeTab='${item.id}'; render();" class="relative flex flex-col items-center justify-center px-2 py-1 rounded-xl ${active ? "text-orange-400 bg-orange-500/10" : "text-slate-400"}">
+            <button onclick="activeTab='${esc(item.id)}'; render();" class="relative flex flex-col items-center justify-center px-2 py-1 rounded-xl ${active ? "text-orange-400 bg-orange-500/10" : "text-slate-400"}">
               <span class="text-lg leading-none">${item.icon}</span>
               <span class="text-[11px] font-medium mt-1">${item.label.split(" ")[0]}</span>
               ${item.badge ? `<span class="absolute top-0 right-1 bg-red-600 text-white text-[10px] font-bold px-1.5 rounded-full">${item.badge}</span>` : ""}
@@ -1697,7 +2087,7 @@
           `;
         }
         return `
-          <button onclick="activeTab='${item.id}'; render();" class="w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-semibold transition ${active ? "bg-orange-600 text-white" : "text-slate-300 hover:bg-slate-800"}">
+          <button onclick="activeTab='${esc(item.id)}'; render();" class="w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-semibold transition ${active ? "bg-orange-600 text-white" : "text-slate-300 hover:bg-slate-800"}">
             <span class="flex items-center gap-2.5"><span>${item.icon}</span> ${item.label}</span>
             ${item.badge ? `<span class="bg-red-600 text-white text-xs px-2 py-0.5 rounded-full">${item.badge}</span>` : ""}
           </button>
@@ -1719,7 +2109,7 @@
             <div class="flex items-center gap-3">
               ${renderBrandMark("w-12 h-12 text-sm shrink-0")}
               <div class="min-w-0">
-                <h1 class="text-lg sm:text-xl font-bold text-white truncate">${state.businessName}</h1>
+                <h1 class="text-lg sm:text-xl font-bold text-white truncate">${esc(state.businessName)}</h1>
                 <span class="text-xs text-white/65">Sistema de restaurante</span>
               </div>
             </div>
@@ -1727,7 +2117,7 @@
             <div class="py-5">
               <div id="login-clock" class="login-clock" aria-live="off">${now.time}</div>
               <div id="login-date" class="mt-3 text-sm sm:text-base text-white/85">${now.date}</div>
-              <p class="mt-5 max-w-md text-sm leading-6 text-white/75">Ventas, pedidos, cocina y caja de ${state.businessName}, en un solo lugar.</p>
+              <p class="mt-5 max-w-md text-sm leading-6 text-white/75">Ventas, pedidos, cocina y caja de ${esc(state.businessName)}, en un solo lugar.</p>
             </div>
 
             <div class="hidden sm:block text-[11px] text-white/45">El Norteñito POS · Acceso del personal</div>
@@ -1823,13 +2213,13 @@
                 const isSelected = selectedTableId === t.id;
                 const display = getTableDisplayState(t, ord);
                 return `
-                  <button onclick="openTable('${t.id}')" class="pos-table-card p-4 rounded-2xl border-2 text-left transition ${statusStyles[display.key] || statusStyles.libre} ${isSelected ? "ring-2 ring-orange-500" : ""}" aria-label="${t.name}: ${display.label}">
+                  <button onclick="openTable('${esc(t.id)}')" class="pos-table-card p-4 rounded-2xl border-2 text-left transition ${statusStyles[display.key] || statusStyles.libre} ${isSelected ? "ring-2 ring-orange-500" : ""}" aria-label="${esc(t.name)}: ${display.label}">
                     <div class="flex items-center justify-between">
-                      <span class="font-bold text-base text-white">${t.name}</span>
+                      <span class="font-bold text-base text-white">${esc(t.name)}</span>
                       <span class="pos-table-badge text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-950/70 text-slate-200">${display.label}</span>
                     </div>
-                    <div class="text-xs text-slate-400 mt-1">${t.zone}</div>
-                    ${ord && ord.items.length ? `<div class="mt-2 text-[11px] text-slate-400">Atiende: ${ord.waiterName}</div><div class="mt-2 pt-2 border-t border-slate-700/60 flex justify-between items-center">
+                    <div class="text-xs text-slate-400 mt-1">${esc(t.zone)}</div>
+                    ${ord && ord.items.length ? `<div class="mt-2 text-[11px] text-slate-400">Atiende: ${esc(ord.waiterName)}</div><div class="mt-2 pt-2 border-t border-slate-700/60 flex justify-between items-center">
                       <span class="text-xs text-slate-300">${ord.items.reduce((a,b)=>a+b.qty,0)} artículos · ${display.detail}</span>
                       <span class="font-bold text-sm text-orange-400">S/ ${total.toFixed(2)}</span>
                     </div>` : `<div class="mt-2 text-xs ${display.key === "libre" ? "text-slate-500" : "text-slate-300"}">${display.detail}</div>`}
@@ -1843,8 +2233,8 @@
             <div class="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
               <div class="flex items-center justify-between border-b border-slate-800 pb-3">
                 <div>
-                  <h3 class="font-bold text-lg text-white">${selectedOrder.tableName}</h3>
-                  <p class="text-xs text-slate-400">Atiende: ${selectedOrder.waiterName} · Inicio: ${selectedOrder.startedAt}</p>
+                  <h3 class="font-bold text-lg text-white">${esc(selectedOrder.tableName)}</h3>
+                  <p class="text-xs text-slate-400">Atiende: ${esc(selectedOrder.waiterName)} · Inicio: ${esc(selectedOrder.startedAt)}</p>
                 </div>
                 <div class="flex flex-wrap gap-2">
                   ${["admin", "mesero"].includes(currentUser.role) && selectedOrder.items.length ? `<button onclick="openTableMoveModal()" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white">Cambiar mesa</button>` : ""}
@@ -1864,8 +2254,8 @@
 
               <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
                 ${filteredMenu.map(p => `
-                  <button onclick="addItemToOrder('${p.id}')" ${!p.available ? "disabled" : ""} class="p-3 rounded-xl border text-left transition ${p.available ? "bg-slate-950 border-slate-800 hover:border-orange-500 active:scale-95" : "bg-slate-950/40 border-slate-900 opacity-50 cursor-not-allowed"}">
-                    <div class="font-semibold text-xs text-white line-clamp-2">${p.name}</div>
+                  <button onclick="addItemToOrder('${esc(p.id)}')" ${!p.available ? "disabled" : ""} class="p-3 rounded-xl border text-left transition ${p.available ? "bg-slate-950 border-slate-800 hover:border-orange-500 active:scale-95" : "bg-slate-950/40 border-slate-900 opacity-50 cursor-not-allowed"}">
+                    <div class="font-semibold text-xs text-white line-clamp-2">${esc(p.name)}</div>
                     <div class="mt-1.5 flex items-center justify-between">
                       <span class="text-xs font-bold text-orange-400">S/ ${p.price.toFixed(2)}</span>
                       ${!p.available ? `<span class="text-[10px] text-red-400 font-bold">AGOTADO</span>` : `<span class="text-xs bg-slate-800 px-1.5 rounded">+</span>`}
@@ -1882,10 +2272,10 @@
                       <div class="flex items-center justify-between bg-slate-950 p-2.5 rounded-xl border border-slate-800">
                         <div class="min-w-0 pr-2">
                           <div class="text-sm font-semibold text-white flex items-center gap-1.5">
-                            <span>${item.name}</span>
+                            <span>${esc(item.name)}</span>
                             ${item.sentToKitchen ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-400">En Cocina</span>` : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400">Nuevo</span>`}
                           </div>
-                          <div class="text-xs text-slate-400">S/ ${(item.price * item.qty).toFixed(2)} ${item.note ? `· <span class="text-orange-400">Nota: ${item.note}</span>` : ""}</div>
+                          <div class="text-xs text-slate-400">S/ ${(item.price * item.qty).toFixed(2)} ${item.note ? `· <span class="text-orange-400">Nota: ${esc(item.note)}</span>` : ""}</div>
                         </div>
                         <div class="flex items-center gap-1.5 shrink-0">
                           <button onclick="setItemNote('${item.uid}')" class="px-2 py-1 rounded-lg bg-slate-800 text-xs text-slate-300" title="Agregar nota">📝</button>
@@ -1944,19 +2334,19 @@
                   <div>
                     <div class="flex items-center justify-between pb-2 border-b border-slate-800">
                       <div>
-                        <span class="font-black text-lg text-white">${t.tableName}</span>
-                        <span class="ml-2 text-xs text-slate-400">${t.id}</span>
+                        <span class="font-black text-lg text-white">${esc(t.tableName)}</span>
+                        <span class="ml-2 text-xs text-slate-400">${esc(t.id)}</span>
                       </div>
                       <span class="text-xs font-bold px-2.5 py-1 rounded-full ${t.status === "listo" ? "bg-emerald-500/20 text-emerald-400" : t.status === "preparando" ? "bg-amber-500/20 text-amber-400" : "bg-red-500/20 text-red-400"}">
                         ${t.status.toUpperCase()}
                       </span>
                     </div>
-                    <div class="text-xs text-slate-400 mt-1">Mesero: ${t.waiterName} · Hora: ${t.createdAt}</div>
+                    <div class="text-xs text-slate-400 mt-1">Mesero: ${esc(t.waiterName)} · Hora: ${esc(t.createdAt)}</div>
                     <ul class="mt-3 space-y-2">
                       ${t.items.map(i => `
                         <li class="bg-slate-950 p-2.5 rounded-xl border border-slate-800">
-                          <div class="font-bold text-sm text-white">${i.qty}x ${i.name}</div>
-                          ${i.note ? `<div class="text-xs font-semibold text-orange-400 mt-0.5">⚠️ ${i.note}</div>` : ""}
+                          <div class="font-bold text-sm text-white">${i.qty}x ${esc(i.name)}</div>
+                          ${i.note ? `<div class="text-xs font-semibold text-orange-400 mt-0.5">⚠️ ${esc(i.note)}</div>` : ""}
                         </li>
                       `).join("")}
                     </ul>
@@ -1964,13 +2354,13 @@
 
                   <div class="mt-4 pt-3 border-t border-slate-800 flex gap-2">
                     ${t.status === "pendiente" ? `
-                      <button onclick="updateKitchenTicketStatus('${t.id}', 'preparando')" class="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 font-bold text-sm text-white">Empezar Preparación</button>
+                      <button onclick="updateKitchenTicketStatus('${esc(t.id)}', 'preparando')" class="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 font-bold text-sm text-white">Empezar Preparación</button>
                     ` : ""}
                     ${t.status === "preparando" ? `
-                      <button onclick="updateKitchenTicketStatus('${t.id}', 'listo')" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-bold text-sm text-white">✅ Marcar Listo para Servir</button>
+                      <button onclick="updateKitchenTicketStatus('${esc(t.id)}', 'listo')" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-bold text-sm text-white">✅ Marcar Listo para Servir</button>
                     ` : ""}
                     ${t.status === "listo" ? `
-                      <button onclick="updateKitchenTicketStatus('${t.id}', 'entregado')" class="w-full py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 font-bold text-sm text-white">Confirmar Entregado</button>
+                      <button onclick="updateKitchenTicketStatus('${esc(t.id)}', 'entregado')" class="w-full py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 font-bold text-sm text-white">Confirmar Entregado</button>
                     ` : ""}
                   </div>
                 </div>
@@ -1996,8 +2386,8 @@
         <div class="space-y-6">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 class="text-xl font-bold text-white">Caja y Cobros — ${state.businessName}</h2>
-              <p class="text-xs text-slate-400">${cashOpen ? `Abierta desde ${state.cashRegister.openedAt} por ${state.cashRegister.openedBy} · Fondo: S/ ${(Number(state.cashRegister.openingCash) || 0).toFixed(2)} · Gastos: S/ ${totalExp.toFixed(2)}` : "Caja cerrada: abre una caja para habilitar cobros."}</p>
+              <h2 class="text-xl font-bold text-white">Caja y Cobros — ${esc(state.businessName)}</h2>
+              <p class="text-xs text-slate-400">${cashOpen ? `Abierta desde ${state.cashRegister.openedAt} por ${esc(state.cashRegister.openedBy)} · Fondo: S/ ${(Number(state.cashRegister.openingCash) || 0).toFixed(2)} · Gastos: S/ ${totalExp.toFixed(2)}` : "Caja cerrada: abre una caja para habilitar cobros."}</p>
             </div>
             ${cashOpen ? `
               <div class="w-full flex flex-col sm:flex-row sm:items-center gap-2 sm:w-auto">
@@ -2031,7 +2421,7 @@
               <h3 class="font-bold text-base text-white mb-3">Gastos de esta caja (${state.cashRegister.expenses.length})</h3>
               ${state.cashRegister.expenses.length ? `<div class="space-y-2">${state.cashRegister.expenses.map(expense => `
                 <div class="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs">
-                  <div><strong class="text-amber-300">${expense.category || "Otros"}</strong> · ${expense.desc}<div class="text-slate-500">${expense.time || ""} · ${expense.user || ""}</div></div>
+                  <div><strong class="text-amber-300">${esc(expense.category || "Otros")}</strong> · ${esc(expense.desc)}<div class="text-slate-500">${expense.time || ""} · ${esc(expense.user || "")}</div></div>
                   <strong class="text-red-300 shrink-0">− S/ ${(Number(expense.amount) || 0).toFixed(2)}</strong>
                 </div>`).join("")}</div>` : `<div class="text-sm text-slate-500">Todavía no hay gastos en esta apertura.</div>`}
             </div>
@@ -2046,8 +2436,8 @@
                   return `
                     <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 flex items-center justify-between">
                       <div>
-                        <div class="font-bold text-white">${o.tableName}</div>
-                        <div class="text-xs text-slate-400">Mesero: ${o.waiterName} · ${o.items.length} ítems</div>
+                        <div class="font-bold text-white">${esc(o.tableName)}</div>
+                        <div class="text-xs text-slate-400">Mesero: ${esc(o.waiterName)} · ${o.items.length} ítems</div>
                         <div class="text-lg font-black text-orange-400 mt-1">S/ ${tot.toFixed(2)}</div>
                       </div>
                       <button ${cashOpen ? `onclick="openCheckout('${o.tableId}')"` : "disabled"} class="px-4 py-2.5 rounded-xl ${cashOpen ? "bg-emerald-600 hover:bg-emerald-500" : "bg-slate-700 opacity-60"} font-bold text-xs text-white">${cashOpen ? "Cobrar" : "Caja cerrada"}</button>
@@ -2062,12 +2452,40 @@
             <h3 class="font-bold text-base text-white mb-3">Reportes de cierres anteriores (${state.cashClosures.length})</h3>
             ${state.cashClosures.length ? `<div class="space-y-2">${state.cashClosures.slice(0, 15).map(closure => `
               <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs">
-                <div><strong class="text-white">${closure.id}</strong> · ${closure.date || ""}<div class="text-slate-400">${closure.receiptCount || 0} ventas · Total S/ ${(Number(closure.totalSales) || 0).toFixed(2)} · Efectivo contado S/ ${(Number(closure.countedCash) || 0).toFixed(2)}</div></div>
-                <button onclick="printCashClosureReport('${closure.id}')" class="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold">Imprimir reporte</button>
+                <div><strong class="text-white">${esc(closure.id)}</strong> · ${closure.date || ""}<div class="text-slate-400">${closure.receiptCount || 0} ventas · Total S/ ${(Number(closure.totalSales) || 0).toFixed(2)} · Efectivo contado S/ ${(Number(closure.countedCash) || 0).toFixed(2)}</div></div>
+                <button onclick="printCashClosureReport('${esc(closure.id)}')" class="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold">Imprimir reporte</button>
               </div>`).join("")}</div>` : `<div class="text-sm text-slate-500">Los cierres aparecerán aquí con su reporte detallado.</div>`}
           </div>
         </div>
       `;
+    }
+
+    function checkoutTotals() {
+      const order = checkoutModal && state.activeOrders[checkoutModal.tableId];
+      if (!order) return null;
+      const subtotal = order.items.reduce((a, b) => a + b.price * b.qty, 0);
+      const total = Math.max(0, subtotal - (Number(checkoutModal.discount) || 0));
+      return { subtotal, total };
+    }
+    function updateCheckoutReceived(value) {
+      if (!checkoutModal) return;
+      checkoutModal.receivedCash = value;
+      const t = checkoutTotals();
+      const el = document.getElementById("checkout-change");
+      if (!t || !el) return;
+      const received = parseAmount(value) || 0;
+      if (received < t.total) {
+        el.textContent = "Falta " + money(t.total - received);
+        el.className = "text-lg font-black text-red-400";
+      } else {
+        el.textContent = money(received - t.total);
+        el.className = "text-lg font-black text-amber-400";
+      }
+    }
+    function setCheckoutReceived(value) {
+      if (!checkoutModal) return;
+      checkoutModal.receivedCash = Number(value).toFixed(2);
+      render();
     }
 
     function renderCheckoutModal() {
@@ -2081,7 +2499,7 @@
         <div class="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
           <div class="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-md p-5 space-y-4">
             <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 class="font-bold text-lg text-white">Cobrar ${order.tableName}</h3>
+              <h3 class="font-bold text-lg text-white">Cobrar ${esc(order.tableName)}</h3>
               <button onclick="checkoutModal=null; render();" class="text-slate-400 hover:text-white text-xl">✕</button>
             </div>
 
@@ -2101,15 +2519,15 @@
 
             ${(checkoutModal.method === "Yape" || checkoutModal.method === "Plin") ? `
               <div class="bg-purple-950/30 border border-purple-700/40 p-3 rounded-xl space-y-2">
-                <div class="text-xs text-purple-200">Número ${checkoutModal.method}: <strong>${checkoutModal.method === "Yape" ? state.yapeNumber : state.plinNumber}</strong></div>
-                <input type="text" value="${checkoutModal.opCode}" oninput="checkoutModal.opCode=this.value" placeholder="N° de operación o nombre (opcional)" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm text-white" />
+                <div class="text-xs text-purple-200">Número ${esc(checkoutModal.method)}: <strong>${checkoutModal.method === "Yape" ? state.yapeNumber : state.plinNumber}</strong></div>
+                <input type="text" value="${esc(checkoutModal.opCode)}" oninput="checkoutModal.opCode=this.value" placeholder="N° de operación o nombre (opcional)" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm text-white" />
               </div>
             ` : ""}
 
             ${(checkoutModal.method === "Transferencia" || checkoutModal.method === "Otros" || checkoutModal.method === "Tarjeta") ? `
               <div class="bg-slate-950 border border-slate-800 p-3 rounded-xl space-y-2">
                 <label class="text-xs text-slate-300">${checkoutModal.method === "Otros" ? "Especifica el medio de pago (obligatorio)" : "Referencia u observación (opcional)"}</label>
-                <input type="text" value="${checkoutModal.methodDetail || ""}" oninput="checkoutModal.methodDetail=this.value" placeholder="${checkoutModal.method === "Otros" ? "Ej. depósito, QR, billetera digital" : "N.º de operación o nota"}" class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white" />
+                <input type="text" value="${esc(checkoutModal.methodDetail || "")}" oninput="checkoutModal.methodDetail=this.value" placeholder="${checkoutModal.method === "Otros" ? "Ej. depósito, QR, billetera digital" : "N.º de operación o nota"}" class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white" />
               </div>
             ` : ""}
 
@@ -2117,17 +2535,20 @@
               <div class="grid grid-cols-2 gap-3">
                 <div>
                   <label class="text-xs text-slate-400 block mb-1">Monto Recibido (S/)</label>
-                  <input type="number" step="0.10" value="${checkoutModal.receivedCash}" oninput="checkoutModal.receivedCash=this.value; render();" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold" />
+                  <input id="checkout-received" type="text" inputmode="decimal" autocomplete="off" value="${esc(checkoutModal.receivedCash)}" oninput="updateCheckoutReceived(this.value)" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold" />
                 </div>
                 <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800">
                   <div class="text-xs text-slate-400">Vuelto</div>
-                  <div class="text-lg font-black text-amber-400">S/ ${change.toFixed(2)}</div>
+                  <div id="checkout-change" class="text-lg font-black ${(Number(checkoutModal.receivedCash) || 0) < total ? "text-red-400" : "text-amber-400"}">${(parseAmount(checkoutModal.receivedCash) || 0) < total ? "Falta " + money(total - (parseAmount(checkoutModal.receivedCash) || 0)) : money(change)}</div>
                 </div>
+              </div>
+              <div class="pos-quick-cash">
+                ${[total, 20, 50, 100, 200].filter((v, i, a) => (i === 0 || v > total) && a.indexOf(v) === i).map((v, i) => `<button type="button" onclick="setCheckoutReceived(${v.toFixed(2)})">${i === 0 ? "Exacto" : "S/ " + v}</button>`).join("")}
               </div>
             ` : ""}
 
-            <button onclick="processPayment()" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 font-black text-white text-sm">
-              Confirmar Pago e Imprimir Ticket
+            <button id="checkout-confirm" onclick="processPayment()" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 font-black text-white text-sm">
+              Confirmar pago y ver ticket
             </button>
           </div>
         </div>
@@ -2142,13 +2563,13 @@
         <div class="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
           <div class="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-md p-5 space-y-4">
             <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div><h3 class="font-bold text-lg text-white">Cambiar mesa</h3><p class="text-xs text-slate-400">Pedido actual: ${order.tableName}</p></div>
+              <div><h3 class="font-bold text-lg text-white">Cambiar mesa</h3><p class="text-xs text-slate-400">Pedido actual: ${esc(order.tableName)}</p></div>
               <button onclick="tableMoveModal=null; render();" class="text-slate-400 hover:text-white text-xl">×</button>
             </div>
             <p class="text-sm text-slate-300">El consumo y las comandas activas pasarán a la mesa elegida. El cambio quedará registrado.</p>
             ${available.length ? `<div class="grid grid-cols-2 gap-2 max-h-72 overflow-y-auto">${available.map(table => `
-              <button onclick="moveOrderToTable('${table.id}')" class="p-3 rounded-xl bg-slate-950 border border-slate-700 hover:border-blue-500 text-left">
-                <strong class="block text-sm text-white">${table.name}</strong><span class="text-xs text-slate-400">${table.zone}</span>
+              <button onclick="moveOrderToTable('${esc(table.id)}')" class="p-3 rounded-xl bg-slate-950 border border-slate-700 hover:border-blue-500 text-left">
+                <strong class="block text-sm text-white">${esc(table.name)}</strong><span class="text-xs text-slate-400">${esc(table.zone)}</span>
               </button>`).join("")}</div>` : `<div class="text-sm text-amber-300 bg-amber-950/30 rounded-xl p-3">No hay otra mesa libre en este momento.</div>`}
           </div>
         </div>
@@ -2171,8 +2592,8 @@
             ${(state.tableTransfers || []).length ? `<div class="space-y-2 max-h-72 overflow-y-auto">${state.tableTransfers.map(transfer => `
               <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs">
                 <div class="flex flex-wrap items-center justify-between gap-2"><strong class="text-white">${transfer.fromTableName} → ${transfer.toTableName}</strong><span class="text-slate-400">${transfer.time}</span></div>
-                <div class="mt-1 text-slate-300">Mesero: ${transfer.waiterName} · Ejecutó: ${transfer.movedBy} · ${transfer.itemCount} productos trasladados · S/ ${(Number(transfer.total) || 0).toFixed(2)}</div>
-                <div class="mt-1 text-slate-500">${(transfer.items || []).map(item => `${item.qty} × ${item.name}`).join(" · ")}</div>
+                <div class="mt-1 text-slate-300">Mesero: ${esc(transfer.waiterName)} · Ejecutó: ${esc(transfer.movedBy)} · ${transfer.itemCount} productos trasladados · S/ ${(Number(transfer.total) || 0).toFixed(2)}</div>
+                <div class="mt-1 text-slate-500">${(transfer.items || []).map(item => `${item.qty} × ${esc(item.name)}`).join(" · ")}</div>
               </div>`).join("")}</div>` : `<div class="text-sm text-slate-500">Los traslados aparecerán aquí con mesa de origen, destino y consumo.</div>`}
           </div>
 
@@ -2194,14 +2615,14 @@
                   <tbody class="divide-y divide-slate-800/70">
                     ${state.salesHistory.map(s => `
                       <tr class="${s.status === "anulado" ? "opacity-50" : ""}">
-                        <td class="py-2.5 pr-3 font-bold text-white">${s.id}</td>
+                        <td class="py-2.5 pr-3 font-bold text-white">${esc(s.id)}</td>
                         <td class="py-2.5 pr-3 text-slate-300">${s.date} ${s.time}</td>
-                        <td class="py-2.5 pr-3 text-slate-300">${s.tableName} (${s.waiterName})</td>
-                        <td class="py-2.5 pr-3"><span class="px-2 py-0.5 rounded bg-slate-800 font-semibold">${s.method}</span></td>
+                        <td class="py-2.5 pr-3 text-slate-300">${esc(s.tableName)} (${esc(s.waiterName)})</td>
+                        <td class="py-2.5 pr-3"><span class="px-2 py-0.5 rounded bg-slate-800 font-semibold">${esc(s.method)}</span></td>
                         <td class="py-2.5 pr-3 font-bold ${s.status === "anulado" ? "text-red-400 line-through" : "text-emerald-400"}">S/ ${s.total.toFixed(2)}</td>
                         <td class="py-2.5 flex gap-1.5">
-                          <button onclick="printSaleTicket('${s.id}')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white">🖨️</button>
-                          ${currentUser.role === "admin" && s.status === "pagado" ? `<button onclick="voidSale('${s.id}')" class="px-2 py-1 rounded bg-red-950 text-red-400">Anular</button>` : ""}
+                          <button onclick="showSaleTicket('${esc(s.id)}')" title="Ver / imprimir ticket" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white">🧾</button>
+                          ${currentUser.role === "admin" && s.status === "pagado" ? `<button onclick="voidSale('${esc(s.id)}')" class="px-2 py-1 rounded bg-red-950 text-red-400">Anular</button>` : ""}
                         </td>
                       </tr>
                     `).join("")}
@@ -2216,7 +2637,7 @@
             <div class="space-y-1.5 max-h-64 overflow-y-auto text-xs">
               ${state.auditLogs.map(l => `
                 <div class="flex items-start justify-between bg-slate-950 px-3 py-2 rounded-lg border border-slate-800/70">
-                  <div><strong class="text-orange-400">${l.user}:</strong> <span class="text-slate-200">${l.action}</span></div>
+                  <div><strong class="text-orange-400">${esc(l.user)}:</strong> <span class="text-slate-200">${esc(l.action)}</span></div>
                   <span class="text-slate-500 shrink-0 ml-2">${l.date} ${l.time}</span>
                 </div>
               `).join("")}
@@ -2278,7 +2699,7 @@
             </div>
             <div class="flex flex-wrap items-center gap-3">
               ${renderBrandMark("w-16 h-16 text-xl shrink-0")}
-              <input id="business-name-input" type="text" maxlength="60" value="${state.businessName}" class="flex-1 min-w-[190px] px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white" placeholder="Nombre del negocio" />
+              <input id="business-name-input" type="text" maxlength="60" value="${esc(state.businessName)}" class="flex-1 min-w-[190px] px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white" placeholder="Nombre del negocio" />
               <button onclick="saveBusinessBrand()" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white">Guardar nombre</button>
             </div>
             <div class="flex flex-wrap items-center gap-2">
@@ -2333,18 +2754,18 @@
                 <div class="bg-slate-950 border ${u.active ? "border-slate-800" : "border-red-900/60"} rounded-xl p-3 flex items-center justify-between gap-2">
                   <div>
                     <div class="font-bold text-sm text-white flex items-center gap-2">
-                      <span>${u.name}</span>
+                      <span>${esc(u.name)}</span>
                       <span class="text-[10px] px-2 py-0.5 rounded bg-slate-800 uppercase text-orange-400">${u.role}</span>
                     </div>
                     <div class="text-xs text-slate-400 mt-0.5">PIN individual · Estado: <span class="${u.active ? "text-emerald-400" : "text-red-400"}">${u.active ? "Activo" : "Suspendido"}</span></div>
                   </div>
                   <div class="flex flex-wrap justify-end gap-1.5 shrink-0">
-                    <button onclick="changeStaffPin('${u.id}')" class="px-2.5 py-1.5 rounded-lg bg-blue-600/20 text-blue-300 text-xs font-semibold">Cambiar PIN</button>
+                    <button onclick="changeStaffPin('${esc(u.id)}')" class="px-2.5 py-1.5 rounded-lg bg-blue-600/20 text-blue-300 text-xs font-semibold">Cambiar PIN</button>
                     ${u.id !== currentUser.id ? `
-                      <button onclick="toggleStaffActive('${u.id}')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold ${u.active ? "bg-amber-500/20 text-amber-300" : "bg-emerald-500/20 text-emerald-300"}">
+                      <button onclick="toggleStaffActive('${esc(u.id)}')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold ${u.active ? "bg-amber-500/20 text-amber-300" : "bg-emerald-500/20 text-emerald-300"}">
                         ${u.active ? "Pausar" : "Activar"}
                       </button>
-                      <button onclick="deleteStaffMember('${u.id}')" class="px-2.5 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white text-xs font-bold transition">
+                      <button onclick="deleteStaffMember('${esc(u.id)}')" class="px-2.5 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white text-xs font-bold transition">
                         Eliminar
                       </button>
                     ` : `<span class="text-[11px] text-slate-500 self-center">Tu cuenta</span>`}
@@ -2364,10 +2785,10 @@
                 ${state.menu.map(p => `
                   <div class="flex items-center justify-between bg-slate-950 px-3 py-2 rounded-xl border border-slate-800 text-xs">
                     <div>
-                      <div class="font-semibold text-white">${p.name}</div>
-                      <div class="text-slate-400">${p.category} · S/ ${p.price.toFixed(2)}</div>
+                      <div class="font-semibold text-white">${esc(p.name)}</div>
+                      <div class="text-slate-400">${esc(p.category)} · S/ ${p.price.toFixed(2)}</div>
                     </div>
-                    <button onclick="toggleProductStock('${p.id}')" class="px-2.5 py-1 rounded-lg font-bold ${p.available ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400"}">
+                    <button onclick="toggleProductStock('${esc(p.id)}')" class="px-2.5 py-1 rounded-lg font-bold ${p.available ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400"}">
                       ${p.available ? "Disponible" : "Agotado"}
                     </button>
                   </div>
@@ -2386,8 +2807,8 @@
               <div class="grid grid-cols-2 gap-2 max-h-60 overflow-y-auto">
                 ${state.tables.map(t => `
                   <div class="bg-slate-950 px-3 py-2 rounded-xl border border-slate-800 text-xs flex justify-between items-center">
-                    <span class="font-semibold text-white">${t.name}</span>
-                    <span class="text-slate-400">${t.zone}</span>
+                    <span class="font-semibold text-white">${esc(t.name)}</span>
+                    <span class="text-slate-400">${esc(t.zone)}</span>
                   </div>
                 `).join("")}
               </div>
