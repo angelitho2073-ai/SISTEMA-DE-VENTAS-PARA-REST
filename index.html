@@ -38,7 +38,7 @@
       html, body { background: #fff !important; margin: 0 !important; padding: 0 !important; min-height: 0 !important; }
       body > *:not(#print-ticket-area) { display: none !important; }
       #print-ticket-area {
-        display: block !important; position: static; width: 72mm; margin: 0 auto; padding: 2mm 0 4mm;
+        display: block !important; position: static; width: 66mm; margin: 0 auto; padding: 2mm 0 4mm;
         background: #fff; color: #000; font-family: "Courier New", monospace; font-size: 12px; line-height: 1.35;
       }
       #print-ticket-area * { color: #000 !important; }
@@ -401,7 +401,7 @@
       if (mode !== "report") {
         const probe = area.cloneNode(true);
         probe.id = "";
-        probe.style.cssText = "display:block;position:absolute;left:-10000px;top:0;width:72mm;padding:2mm 0 4mm;font-family:'Courier New',monospace;font-size:12px;line-height:1.35;visibility:hidden";
+        probe.style.cssText = "display:block;position:absolute;left:-10000px;top:0;width:66mm;padding:2mm 0 4mm;font-family:'Courier New',monospace;font-size:12px;line-height:1.35;visibility:hidden";
         document.body.appendChild(probe);
         const heightMm = Math.ceil(probe.getBoundingClientRect().height * 25.4 / 96) + 8;
         probe.remove();
