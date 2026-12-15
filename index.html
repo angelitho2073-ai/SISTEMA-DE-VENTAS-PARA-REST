@@ -2040,6 +2040,55 @@
       render();
     }
 
+    // Editar nombre, categoría y precio. Los pedidos ya tomados guardan su propio nombre y precio, no cambian.
+    async function editMenuProduct(prodId) {
+      if (!isAdmin()) return;
+      const p = state.menu.find(x => x.id === prodId);
+      if (!p) return;
+      const categories = Array.from(new Set(state.menu.map(x => x.category).filter(Boolean)));
+      const form = await uiDialog({
+        title: "Editar plato o bebida",
+        confirmText: "Guardar cambios",
+        fields: [
+          { name: "name", label: "Nombre", value: p.name, maxlength: 60 },
+          { name: "category", label: "Categoría", value: p.category || "", list: categories, maxlength: 40, hint: "Elige una existente o escribe una nueva." },
+          { name: "price", label: "Precio (S/)", type: "money", value: (Number(p.price) || 0).toFixed(2) }
+        ],
+        validate: v => !v.name.trim() ? "Escribe el nombre del plato." :
+          state.menu.some(x => x.id !== p.id && x.name.trim().toLowerCase() === v.name.trim().toLowerCase()) ? "Ya existe otro plato con ese nombre." :
+          !(parseAmount(v.price) > 0) ? "Ingresa un precio mayor a cero." : ""
+      });
+      if (!form) return;
+      const current = state.menu.find(x => x.id === prodId);
+      if (!current) { showToast("Ese plato ya no está en la carta.", "warning"); return; }
+      const price = parseAmount(form.price);
+      if (isNaN(price) || price <= 0) return;
+      const before = `${current.name} (S/ ${(Number(current.price) || 0).toFixed(2)})`;
+      current.name = form.name.trim();
+      current.category = (form.category || "General").trim();
+      current.price = price;
+      addLog(`Editó plato: ${before} → ${current.name} (S/ ${price.toFixed(2)})`);
+      saveState();
+      render();
+      showToast(`Plato actualizado: ${current.name} · S/ ${price.toFixed(2)}`, "success");
+    }
+
+    // Quitar un plato de la carta. Las mesas abiertas, comandas e historial conservan lo que ya se pidió.
+    async function deleteMenuProduct(prodId) {
+      if (!isAdmin()) return;
+      const p = state.menu.find(x => x.id === prodId);
+      if (!p) return;
+      const ok = await uiConfirm(`"${p.name}" dejará de aparecer en la carta. Los pedidos abiertos y las ventas ya hechas no cambian. Si solo falta por hoy, usa "Agotado".`, { title: `¿Eliminar ${p.name}?`, confirmText: "Eliminar plato", tone: "danger" });
+      if (!ok) return;
+      const before = state.menu.length;
+      state.menu = state.menu.filter(x => x.id !== prodId);
+      if (state.menu.length === before) return;
+      addLog(`Eliminó plato de la carta: ${p.name} (S/ ${(Number(p.price) || 0).toFixed(2)})`);
+      saveState();
+      render();
+      showToast(`Se quitó "${p.name}" de la carta.`, "success");
+    }
+
     async function addNewTable() {
       if (!isAdmin()) return;
       const zones = Array.from(new Set(state.tables.map(t => t.zone).filter(Boolean)));
@@ -2906,16 +2955,21 @@
                 <h3 class="font-bold text-base text-white">Carta / Platos (${state.menu.length})</h3>
                 <button onclick="addMenuProduct()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-orange-400">+ Agregar Plato</button>
               </div>
-              <div class="space-y-1.5 max-h-60 overflow-y-auto">
+              <div class="space-y-1.5 max-h-80 overflow-y-auto">
+                ${state.menu.length ? "" : `<div class="text-xs text-slate-400 px-1 py-2">La carta está vacía. Usa "+ Agregar Plato".</div>`}
                 ${state.menu.map(p => `
-                  <div class="flex items-center justify-between bg-slate-950 px-3 py-2 rounded-xl border border-slate-800 text-xs">
-                    <div>
-                      <div class="font-semibold text-white">${esc(p.name)}</div>
-                      <div class="text-slate-400">${esc(p.category)} · S/ ${p.price.toFixed(2)}</div>
+                  <div class="flex items-center justify-between gap-2 bg-slate-950 px-3 py-2 rounded-xl border border-slate-800 text-xs">
+                    <div class="min-w-0">
+                      <div class="font-semibold text-white truncate">${esc(p.name)}</div>
+                      <div class="text-slate-400">${esc(p.category)} · S/ ${(Number(p.price) || 0).toFixed(2)}</div>
                     </div>
-                    <button onclick="toggleProductStock('${esc(p.id)}')" class="px-2.5 py-1 rounded-lg font-bold ${p.available ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400"}">
-                      ${p.available ? "Disponible" : "Agotado"}
-                    </button>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button onclick="toggleProductStock('${esc(p.id)}')" class="px-2.5 py-1 rounded-lg font-bold ${p.available ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400"}">
+                        ${p.available ? "Disponible" : "Agotado"}
+                      </button>
+                      <button onclick="editMenuProduct('${esc(p.id)}')" title="Editar nombre, categoría o precio" aria-label="Editar ${esc(p.name)}" class="px-2.5 py-1 rounded-lg font-bold bg-slate-800 hover:bg-slate-700 text-sky-300">✏️ Editar</button>
+                      <button onclick="deleteMenuProduct('${esc(p.id)}')" title="Eliminar de la carta" aria-label="Eliminar ${esc(p.name)}" class="px-2.5 py-1 rounded-lg font-bold bg-red-500/15 hover:bg-red-500/25 text-red-300">🗑</button>
+                    </div>
                   </div>
                 `).join("")}
               </div>
