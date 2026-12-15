@@ -738,6 +738,7 @@
         activeTab = currentUser.role === "admin" ? "admin" : currentUser.role === "cocina" ? "cocina" : currentUser.role === "caja" ? "caja" : "mesas";
         persistLocalState();
         render();
+        scheduleAutoPrintPending();
       } catch (error) {
         if (error.status === 401) {
           endSession(false);
@@ -890,6 +891,7 @@
         persistLocalState();
         render();
         saveState();
+        scheduleAutoPrintPending();
       } catch (error) {
         pinBuffer = "";
         loginError = error.message || "No se pudo validar el PIN.";
@@ -1387,6 +1389,12 @@
     }
 
     let autoPrintBusy = false;
+    // Al entrar (PIN o sesión recuperada) imprime las comandas pendientes que llegaron con la ventana cerrada.
+    // Las ya impresas en este equipo no se repiten.
+    function scheduleAutoPrintPending() {
+      window.setTimeout(() => { try { autoPrintNewComandas(); } catch (printError) {} }, 1500);
+    }
+
     function autoPrintNewComandas() {
       if (autoPrintBusy || !currentUser || !canManageKitchen() || !getPrintPrefs().autoComanda) return;
       const printed = getPrintedKds();
