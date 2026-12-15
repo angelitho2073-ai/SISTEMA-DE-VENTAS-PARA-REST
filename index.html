@@ -6,15 +6,34 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Sabor Norteñito POS — Sistema Integral v3.0</title>
+  <title>El Norteñito POS — Sistema Integral v3.0</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <link rel="manifest" id="dynamic-manifest" />
   <style>
     * { -webkit-tap-highlight-color: transparent; }
     body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .login-layout {
+      min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(360px, .95fr);
+      background: #f3f4f6;
+    }
+    .login-hero {
+      min-height: 100vh; padding: clamp(28px, 5vw, 72px); display: flex; flex-direction: column;
+      justify-content: space-between; color: #fff; background-position: center; background-size: cover;
+    }
+    .login-clock {
+      font-size: clamp(3.3rem, 6.4vw, 5.3rem); line-height: 1; letter-spacing: -.055em;
+      font-weight: 300; font-variant-numeric: tabular-nums; white-space: nowrap;
+    }
+    .login-form-panel { display: flex; align-items: center; justify-content: center; padding: clamp(22px, 5vw, 68px); }
+    .login-form-card { width: min(100%, 390px); }
+    @media (max-width: 760px) {
+      .login-layout { grid-template-columns: 1fr; grid-template-rows: minmax(230px, 34vh) 1fr; }
+      .login-hero { min-height: 230px; padding: 22px 24px; }
+      .login-clock { font-size: clamp(2.8rem, 12vw, 4rem); }
+      .login-form-panel { align-items: flex-start; padding: 28px 20px 38px; }
+    }
     @media print {
       body * { visibility: hidden; }
       #print-ticket-area, #print-ticket-area * { visibility: visible; }
@@ -22,6 +41,69 @@
         position: fixed; left: 0; top: 0; width: 80mm; padding: 4mm;
         background: #fff; color: #000; font-family: monospace; font-size: 12px;
       }
+      #print-ticket-area.report-print {
+        position: fixed; left: 0; top: 0; width: 190mm; max-width: 190mm; padding: 0;
+        background: #fff; color: #000; font-family: Arial, sans-serif; font-size: 10px;
+      }
+      #print-ticket-area.report-print h2 { font-size: 13px; margin: 12px 0 4px; }
+      #print-ticket-area.report-print table th,
+      #print-ticket-area.report-print table td { padding: 3px 4px; border-bottom: 1px solid #ddd; }
+    }
+
+    :root {
+      color-scheme: dark;
+      --pos-bg: #0a111c;
+      --pos-panel: #121d2c;
+      --pos-panel-raised: #1a293b;
+      --pos-border: #2a3b50;
+      --pos-muted: #a9b6c6;
+      --pos-accent: #e66b35;
+      --pos-accent-soft: #f2a36f;
+    }
+    body { background: var(--pos-bg); color: #edf2f8; }
+    #app > .min-h-screen { background: radial-gradient(ellipse at 55% -20%, #182538 0%, #0a111c 58%); }
+    #app .bg-slate-950 { background-color: var(--pos-bg) !important; }
+    #app .bg-slate-900 { background-color: var(--pos-panel) !important; }
+    #app .bg-slate-800 { background-color: var(--pos-panel-raised) !important; }
+    #app .border-slate-800 { border-color: var(--pos-border) !important; }
+    #app .text-slate-400 { color: var(--pos-muted) !important; }
+    #app .text-slate-500 { color: #8f9eb0 !important; }
+    #app .text-orange-400 { color: var(--pos-accent-soft) !important; }
+    #app .bg-orange-600 { background-color: #c85525 !important; }
+    #app aside { box-shadow: 10px 0 32px rgb(0 0 0 / 12%); }
+    #app button { font-family: inherit; }
+    #app button:not(:disabled) { transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, transform .16s ease; }
+    #app button:not(:disabled):hover { filter: brightness(1.07); }
+    #app button:focus-visible, #app input:focus-visible, #app select:focus-visible {
+      outline: 3px solid rgb(230 107 53 / 55%); outline-offset: 2px;
+    }
+    #app .pos-table-card { min-height: 142px; box-shadow: 0 12px 26px rgb(0 0 0 / 12%); }
+    #app .pos-table-card:hover { transform: translateY(-2px); box-shadow: 0 16px 32px rgb(0 0 0 / 22%); }
+    #app .pos-table-badge { letter-spacing: .02em; }
+    #toast-root {
+      position: fixed; z-index: 100; top: max(14px, env(safe-area-inset-top)); right: 14px;
+      display: grid; gap: 9px; width: min(430px, calc(100vw - 28px)); pointer-events: none;
+    }
+    .pos-toast {
+      display: flex; align-items: flex-start; gap: 11px; padding: 13px 14px; border: 1px solid #34445a;
+      border-left: 4px solid #7391b5; border-radius: 14px; background: #172437; color: #edf2f8;
+      box-shadow: 0 18px 42px rgb(0 0 0 / 32%); font-size: 13px; line-height: 1.45; pointer-events: auto;
+      animation: pos-toast-in .18s ease-out;
+    }
+    .pos-toast--warning { border-left-color: #ed9a45; }
+    .pos-toast--success { border-left-color: #42bb89; }
+    .pos-toast__icon { flex: 0 0 auto; font-weight: 800; color: #a9c5e4; }
+    .pos-toast--warning .pos-toast__icon { color: #ffc176; }
+    .pos-toast--success .pos-toast__icon { color: #76dfb2; }
+    .pos-toast__message { flex: 1; }
+    .pos-toast__close { border: 0; background: transparent; color: #a9b6c6; font-size: 19px; line-height: 1; cursor: pointer; }
+    @keyframes pos-toast-in { from { opacity: 0; transform: translateY(-7px); } to { opacity: 1; transform: translateY(0); } }
+    @media (max-width: 640px) {
+      #toast-root { top: max(10px, env(safe-area-inset-top)); right: 10px; width: calc(100vw - 20px); }
+      #app .pos-table-card { min-height: 126px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #app button, .pos-toast { animation: none !important; transition: none !important; }
     }
   </style>
 </head>
@@ -29,48 +111,96 @@
 
   <div id="app"></div>
   <div id="print-ticket-area" class="hidden"></div>
+  <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
 
   <script>
-    (function setupPWA() {
+    function setupPWA(appName = "El Norteñito", logoDataUrl = "") {
       const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" fill="#ea580c"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-size="250" font-family="sans-serif" font-weight="bold" fill="#ffffff">SN</text></svg>`;
       const iconUrl = "data:image/svg+xml;base64," + btoa(iconSvg);
+      const icon = logoDataUrl || iconUrl;
       const manifest = {
-        name: "Sabor Norteñito POS",
-        short_name: "SaborNorteñito",
+        name: `${appName} POS`,
+        short_name: appName.slice(0, 12),
         start_url: "./",
         display: "standalone",
         background_color: "#0f172a",
         theme_color: "#ea580c",
-        icons: [{ src: iconUrl, sizes: "512x512", type: "image/svg+xml" }]
+        icons: [{ src: icon, sizes: "512x512", type: logoDataUrl ? "image/jpeg" : "image/svg+xml" }]
       };
       const blob = new Blob([JSON.stringify(manifest)], { type: "application/json" });
+      const previous = document.getElementById("dynamic-manifest").getAttribute("href");
+      if (previous && previous.startsWith("blob:")) URL.revokeObjectURL(previous);
       document.getElementById("dynamic-manifest").setAttribute("href", URL.createObjectURL(blob));
-    })();
+    }
+    setupPWA();
 
     const STORAGE_KEY = "sabor_nortenito_pos_v3";
-    const channel = ("BroadcastChannel" in window) ? new BroadcastChannel("sn_pos_sync_v3") : null;
-    let supabaseClient = null;
-    let supabaseChannel = null;
+    const SESSION_KEY = "sabor_nortenito_secure_session_v1";
+    const SUPABASE_URL = "https://eaqpzuvplmdvpkslkdcx.supabase.co";
+    const SUPABASE_PUBLISHABLE_KEY = "sb_publishable__lduENZbRxeoTdQzOuRtpw_d6yjMTIl";
+    const SECURE_API_URL = SUPABASE_URL + "/functions/v1/pos-secure-sync";
+    let posSession = null;
+    let remoteUpdatedAt = "";
+    let lastSyncedState = null;
+    let cloudConnected = false;
+    let pendingSaves = 0;
+    let discardQueuedSaves = false;
+    let saveQueue = Promise.resolve();
+    let cloudPollBusy = false;
+    let restoreSessionBusy = false;
+    let logoutInProgress = false;
+    let lastSaveErrorAt = 0;
+    let kitchenSendBusy = false;
+
+    function showToast(message, tone = "info") {
+      const root = document.getElementById("toast-root");
+      if (!root) return;
+      const toast = document.createElement("div");
+      toast.className = "pos-toast" + (tone === "warning" ? " pos-toast--warning" : tone === "success" ? " pos-toast--success" : "");
+      toast.setAttribute("role", tone === "warning" ? "alert" : "status");
+      const icon = document.createElement("span");
+      icon.className = "pos-toast__icon";
+      icon.textContent = tone === "warning" ? "!" : tone === "success" ? "✓" : "i";
+      const text = document.createElement("span");
+      text.className = "pos-toast__message";
+      text.textContent = String(message || "");
+      const close = document.createElement("button");
+      close.className = "pos-toast__close";
+      close.type = "button";
+      close.setAttribute("aria-label", "Cerrar aviso");
+      close.textContent = "×";
+      close.addEventListener("click", () => toast.remove());
+      toast.append(icon, text, close);
+      root.appendChild(toast);
+      while (root.children.length > 4) root.firstElementChild.remove();
+      window.setTimeout(() => toast.remove(), tone === "warning" ? 6500 : 4200);
+    }
+
+    window.alert = message => showToast(message, /^(no |solo |esta mesa |esa mesa |la caja |caja |tu perfil|ingresa |escribe |el pin |rol inválido|no se pudo|no hay )/i.test(String(message || "").trim()) ? "warning" : "info");
 
     const DEFAULT_STATE = {
-      businessName: "SABOR NORTEÑITO",
+      businessName: "El Norteñito",
+      logoDataUrl: "",
+      loginBackgroundDataUrl: "",
+      paymentMethods: ["Efectivo", "Yape", "Plin", "Tarjeta", "Transferencia", "Otros"],
+      expenseCategories: ["Mercadería", "Pago de personal", "Servicios", "Compras e insumos", "Delivery / Transporte", "Mantenimiento", "Impuestos", "Otros"],
       shiftActive: true,
       shiftLastChanged: new Date().toLocaleString("es-PE"),
       yapeNumber: "987 654 321",
       plinNumber: "987 654 321",
       cloudConfig: {
-        enabled: false,
-        url: "",
-        anonKey: "",
+        enabled: true,
+        url: SUPABASE_URL,
+        anonKey: SUPABASE_PUBLISHABLE_KEY,
         roomId: "sabor-nortenito-principal",
         lastSync: ""
       },
       users: [
-        { id: "u1", name: "Kevin (Admin)", role: "admin", pin: "1111", active: true },
-        { id: "u2", name: "Carlos (Mesero 1)", role: "mesero", pin: "2222", active: true },
-        { id: "u3", name: "Lucía (Mesera 2)", role: "mesero", pin: "3333", active: true },
-        { id: "u4", name: "Cocina Principal", role: "cocina", pin: "4444", active: true },
-        { id: "u5", name: "Caja Principal", role: "caja", pin: "5555", active: true }
+        { id: "u1", name: "Kevin (Admin)", role: "admin", active: true },
+        { id: "u2", name: "Carlos (Mesero 1)", role: "mesero", active: true },
+        { id: "u3", name: "Lucía (Mesera 2)", role: "mesero", active: true },
+        { id: "u4", name: "Cocina Principal", role: "cocina", active: true },
+        { id: "u5", name: "Caja Principal", role: "caja", active: true }
       ],
       tables: [
         { id: "m1", name: "Mesa 1", zone: "Salón", status: "libre" },
@@ -94,149 +224,355 @@
       ],
       activeOrders: {},
       kitchenTickets: [],
+      tableTransfers: [],
       salesHistory: [],
       cashRegister: {
-        isOpen: true,
-        openedAt: new Date().toLocaleString("es-PE"),
-        openedBy: "Kevin (Admin)",
-        openingCash: 150.00,
+        version: 2,
+        isOpen: false,
+        openedAt: "",
+        openedAtMs: 0,
+        openedBy: "",
+        openingCash: 0,
         expenses: []
       },
       cashClosures: [],
       auditLogs: [
-        { id: "log1", time: new Date().toLocaleTimeString("es-PE"), date: new Date().toLocaleDateString("es-PE"), user: "Sistema", action: "Sistema Sabor Norteñito POS v3.0 inicializado." }
+        { id: "log1", time: new Date().toLocaleTimeString("es-PE"), date: new Date().toLocaleDateString("es-PE"), user: "Sistema", action: "Sistema El Norteñito POS v3.0 inicializado." }
       ]
     };
+
+    function normalizeState(parsed) {
+      const next = {
+        ...JSON.parse(JSON.stringify(DEFAULT_STATE)),
+        ...(parsed || {}),
+        cloudConfig: { ...DEFAULT_STATE.cloudConfig, ...((parsed || {}).cloudConfig || {}), enabled: true, url: SUPABASE_URL, anonKey: SUPABASE_PUBLISHABLE_KEY },
+        cashRegister: { ...DEFAULT_STATE.cashRegister, ...((parsed || {}).cashRegister || {}) },
+        cashClosures: Array.isArray(parsed && parsed.cashClosures) ? parsed.cashClosures : [],
+        tableTransfers: Array.isArray(parsed && parsed.tableTransfers) ? parsed.tableTransfers : [],
+        salesHistory: Array.isArray(parsed && parsed.salesHistory) ? parsed.salesHistory : [],
+        paymentMethods: Array.from(new Set([...DEFAULT_STATE.paymentMethods, ...((parsed && Array.isArray(parsed.paymentMethods)) ? parsed.paymentMethods : [])])),
+        expenseCategories: Array.from(new Set([...DEFAULT_STATE.expenseCategories, ...((parsed && Array.isArray(parsed.expenseCategories)) ? parsed.expenseCategories : [])]))
+      };
+      // Las versiones anteriores mantenían Caja abierta automáticamente. Exigimos una apertura explícita.
+      if (!parsed || !parsed.cashRegister || parsed.cashRegister.version !== 2) {
+        next.cashRegister = {
+          ...next.cashRegister,
+          version: 2,
+          isOpen: false,
+          openedAt: "",
+          openedAtMs: 0,
+          openedBy: "",
+          openingCash: 0,
+          expenses: []
+        };
+      }
+      if (!Array.isArray(next.cashRegister.expenses)) next.cashRegister.expenses = [];
+      if (Array.isArray(next.users)) next.users = next.users.map(user => {
+        const safe = { ...user };
+        delete safe.pin;
+        return safe;
+      });
+      return next;
+    }
 
     function loadState() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (!raw) return JSON.parse(JSON.stringify(DEFAULT_STATE));
         const parsed = JSON.parse(raw);
-        return {
-          ...JSON.parse(JSON.stringify(DEFAULT_STATE)),
-          ...parsed,
-          cloudConfig: { ...DEFAULT_STATE.cloudConfig, ...(parsed.cloudConfig || {}) }
-        };
+        const next = normalizeState(parsed);
+        next.businessName = parsed.businessName === "SABOR NORTEÑITO" ? DEFAULT_STATE.businessName : (parsed.businessName || DEFAULT_STATE.businessName);
+        return next;
       } catch (e) {
         return JSON.parse(JSON.stringify(DEFAULT_STATE));
       }
     }
 
     let state = loadState();
+    setupPWA(state.businessName, state.logoDataUrl);
     let currentUser = null;
     let activeTab = "mesas";
     let selectedTableId = null;
     let menuCategoryFilter = "Todos";
     let menuSearchQuery = "";
     let checkoutModal = null;
+    let tableMoveModal = null;
     let pinBuffer = "";
     let loginError = "";
+    let loginBusy = false;
+
+    const TAB_ROLES = {
+      mesas: ["admin", "mesero"],
+      cocina: ["admin", "cocina"],
+      caja: ["admin", "caja"],
+      historial: ["admin", "caja"],
+      admin: ["admin"]
+    };
+
+    function canAccessTab(tabId, role = currentUser?.role) {
+      return Boolean(role && TAB_ROLES[tabId]?.includes(role));
+    }
+
+    function canChargeOrders() {
+      return Boolean(currentUser && ["admin", "caja", "mesero"].includes(currentUser.role));
+    }
+
+    function canManageKitchen() {
+      return Boolean(currentUser && ["admin", "cocina"].includes(currentUser.role));
+    }
+
+    function isAdmin() {
+      return Boolean(currentUser && currentUser.role === "admin");
+    }
+
+    function persistLocalState() {
+      const local = JSON.parse(JSON.stringify(state));
+      if (Array.isArray(local.users)) local.users = local.users.map(user => {
+        const safe = { ...user };
+        delete safe.pin;
+        return safe;
+      });
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(local));
+    }
+
+    async function callSecureApi(action, payload = {}, session = posSession, roomId = state.cloudConfig.roomId) {
+      const headers = { apikey: SUPABASE_PUBLISHABLE_KEY, "Content-Type": "application/json" };
+      if (session) headers.Authorization = "Bearer " + session;
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 12000);
+      let response;
+      try {
+        response = await fetch(SECURE_API_URL, {
+          method: "POST",
+          headers,
+          cache: "no-store",
+          signal: controller.signal,
+          body: JSON.stringify({ action, roomId, ...payload })
+        });
+      } catch (error) {
+        const failure = new Error(error.name === "AbortError" ? "La conexión tardó demasiado. Revisa internet e intenta otra vez." : "No hay conexión con la nube. Revisa internet e intenta otra vez.");
+        failure.status = 0;
+        throw failure;
+      } finally {
+        window.clearTimeout(timeout);
+      }
+      let data = {};
+      try { data = await response.json(); } catch (error) {}
+      if (!response.ok) {
+        const failure = new Error(data.error || "No se pudo conectar con la nube.");
+        failure.status = response.status;
+        failure.data = data;
+        throw failure;
+      }
+      return data;
+    }
+
+    async function restoreConfirmedStateAfterRejectedSave(sessionToken, roomId) {
+      let confirmedState = null;
+      let confirmedAt = remoteUpdatedAt;
+      let recoveredFromServer = false;
+      try {
+        const result = await callSecureApi("get", { knownUpdatedAt: "force-refresh-" + Date.now() }, sessionToken, roomId);
+        if (result.state) {
+          confirmedState = result.state;
+          confirmedAt = result.updatedAt || confirmedAt;
+          recoveredFromServer = true;
+        }
+      } catch (error) {}
+      if (!confirmedState && lastSyncedState) confirmedState = lastSyncedState;
+      if (!confirmedState || sessionToken !== posSession) return false;
+      const room = state.cloudConfig.roomId;
+      state = normalizeState(confirmedState);
+      state.cloudConfig = { ...state.cloudConfig, roomId: room };
+      lastSyncedState = JSON.parse(JSON.stringify(confirmedState));
+      remoteUpdatedAt = confirmedAt;
+      cloudConnected = recoveredFromServer;
+      if (selectedTableId && !state.activeOrders[selectedTableId]) selectedTableId = null;
+      if (checkoutModal && !state.activeOrders[checkoutModal.tableId]) checkoutModal = null;
+      persistLocalState();
+      render();
+      return true;
+    }
 
     function saveState(skipBroadcast = false, skipCloud = false) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      if (!skipBroadcast && channel) {
-        channel.postMessage({ type: "SYNC_STATE", state });
-      }
-      if (!skipCloud && state.cloudConfig && state.cloudConfig.enabled) {
-        pushStateToSupabase();
-      }
-    }
-
-    async function connectSupabaseRealtime() {
-      if (!state.cloudConfig || !state.cloudConfig.enabled || !state.cloudConfig.url || !state.cloudConfig.anonKey) return;
-      try {
-        if (!window.supabase) return;
-        supabaseClient = window.supabase.createClient(state.cloudConfig.url.trim(), state.cloudConfig.anonKey.trim());
-        await pullStateFromSupabase();
-
-        if (supabaseChannel) {
-          await supabaseClient.removeChannel(supabaseChannel);
-        }
-        const room = (state.cloudConfig.roomId || "sabor-nortenito-principal").trim();
-        supabaseChannel = supabaseClient
-          .channel("pos-room-" + room)
-          .on(
-            "postgres_changes",
-            { event: "*", schema: "public", table: "pos_sync_state", filter: "id=eq." + room },
-            (payload) => {
-              if (payload.new && payload.new.payload_json) {
-                const remoteCloud = state.cloudConfig;
-                state = {
-                  ...JSON.parse(JSON.stringify(DEFAULT_STATE)),
-                  ...payload.new.payload_json,
-                  cloudConfig: { ...remoteCloud, lastSync: new Date().toLocaleTimeString("es-PE") }
-                };
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-                verifyCurrentUserAccess();
-                render();
-              }
-            }
-          )
-          .subscribe();
-      } catch (err) {
-        console.warn("Error conectando nube Supabase:", err);
-      }
-    }
-
-    async function pushStateToSupabase() {
-      if (!supabaseClient || !state.cloudConfig.enabled) return;
-      try {
-        const room = (state.cloudConfig.roomId || "sabor-nortenito-principal").trim();
-        const sanitized = { ...state, cloudConfig: { ...state.cloudConfig, anonKey: state.cloudConfig.anonKey } };
-        await supabaseClient
-          .from("pos_sync_state")
-          .upsert({ id: room, payload_json: sanitized, updated_at: new Date().toISOString() }, { onConflict: "id" });
+      persistLocalState();
+      if (skipCloud || logoutInProgress || !currentUser || !posSession) return Promise.resolve(false);
+      const snapshot = JSON.parse(JSON.stringify(state));
+      const sessionToken = posSession;
+      const roomId = state.cloudConfig.roomId;
+      pendingSaves += 1;
+      const operation = saveQueue.then(async () => {
+        if (discardQueuedSaves) return false;
+        const baseSnapshot = JSON.parse(JSON.stringify(lastSyncedState || state));
+        const result = await callSecureApi("save", { state: snapshot, baseState: baseSnapshot, baseUpdatedAt: remoteUpdatedAt }, sessionToken, roomId);
+        if (sessionToken !== posSession) return;
+        remoteUpdatedAt = result.updatedAt;
+        cloudConnected = true;
+        lastSyncedState = JSON.parse(JSON.stringify(result.state));
+        if (pendingSaves === 1) state = normalizeState(result.state);
         state.cloudConfig.lastSync = new Date().toLocaleTimeString("es-PE");
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      } catch (err) {
-        console.warn("Error enviando a nube:", err);
-      }
-    }
-
-    async function pullStateFromSupabase() {
-      if (!supabaseClient || !state.cloudConfig.enabled) return;
-      try {
-        const room = (state.cloudConfig.roomId || "sabor-nortenito-principal").trim();
-        const { data, error } = await supabaseClient
-          .from("pos_sync_state")
-          .select("payload_json")
-          .eq("id", room)
-          .single();
-        if (!error && data && data.payload_json) {
+        persistLocalState();
+        if (pendingSaves === 1) render();
+        return true;
+      }).catch(async error => {
+        if (sessionToken !== posSession) return false;
+        const wasConnected = cloudConnected;
+        cloudConnected = error.status >= 400 && error.status < 500 && error.status !== 401;
+        if (error.status === 409 && error.data && error.data.state) {
+          discardQueuedSaves = true;
+          remoteUpdatedAt = error.data.updatedAt || remoteUpdatedAt;
           const localCloud = state.cloudConfig;
-          state = {
-            ...JSON.parse(JSON.stringify(DEFAULT_STATE)),
-            ...data.payload_json,
-            cloudConfig: { ...localCloud, lastSync: new Date().toLocaleTimeString("es-PE") }
-          };
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-          verifyCurrentUserAccess();
+          state = normalizeState(error.data.state);
+          state.cloudConfig = { ...state.cloudConfig, roomId: localCloud.roomId, lastSync: localCloud.lastSync };
+          lastSyncedState = JSON.parse(JSON.stringify(error.data.state));
+          if (selectedTableId && !state.activeOrders[selectedTableId]) selectedTableId = null;
+          persistLocalState();
+          showToast("Otro dispositivo guardó primero. Cargué la versión confirmada; revisa y vuelve a intentar la operación.", "warning");
           render();
+        } else if (error.status === 401) {
+          discardQueuedSaves = true;
+          showLoginAfterSessionEnd("La sesión terminó. Ingresa tu PIN para continuar.");
+        } else {
+          discardQueuedSaves = true;
+          await restoreConfirmedStateAfterRejectedSave(sessionToken, roomId);
+          const now = Date.now();
+          if (now - lastSaveErrorAt > 5000) {
+            lastSaveErrorAt = now;
+            const detail = error.data?.errorId ? " (código " + error.data.errorId + ")" : "";
+            showToast("No se confirmó el cambio: " + error.message + detail + ". La pantalla volvió a los datos confirmados.", "warning");
+          }
+          if (wasConnected && !cloudConnected) render();
         }
-      } catch (err) {
-        console.warn("Error leyendo desde nube:", err);
-      }
+        return false;
+      }).finally(() => {
+        pendingSaves = Math.max(0, pendingSaves - 1);
+        if (pendingSaves === 0) {
+          discardQueuedSaves = false;
+          saveQueue = Promise.resolve();
+        }
+      });
+      saveQueue = operation.catch(() => {});
+      return operation;
     }
 
-    if (channel) {
-      channel.onmessage = (ev) => {
-        if (ev.data && ev.data.type === "SYNC_STATE") {
-          state = ev.data.state;
-          verifyCurrentUserAccess();
-          render();
-        }
-      };
+    function endSession(revoke = false) {
+      const token = posSession;
+      posSession = null;
+      currentUser = null;
+      remoteUpdatedAt = "";
+      lastSyncedState = null;
+      cloudConnected = false;
+      try { sessionStorage.removeItem(SESSION_KEY); } catch (error) {}
+      if (revoke && token) callSecureApi("logout", {}, token).catch(() => {});
     }
 
-    window.addEventListener("storage", (e) => {
-      if (e.key === STORAGE_KEY) {
-        state = loadState();
-        verifyCurrentUserAccess();
+    function showLoginAfterSessionEnd(message) {
+      const roomId = state.cloudConfig.roomId;
+      endSession(false);
+      state.cloudConfig.roomId = roomId;
+      pinBuffer = "";
+      loginError = message;
+      selectedTableId = null;
+      checkoutModal = null;
+      tableMoveModal = null;
+      render();
+    }
+
+    async function restoreSecureSession() {
+      if (restoreSessionBusy || currentUser) return;
+      let savedToken = "";
+      try { savedToken = sessionStorage.getItem(SESSION_KEY) || ""; } catch (error) {}
+      if (!savedToken) return;
+      restoreSessionBusy = true;
+      posSession = savedToken;
+      try {
+        const result = await callSecureApi("get", { knownUpdatedAt: "" }, savedToken);
+        if (!result.changed || !result.state || !result.user) throw new Error("No se pudo validar la sesión guardada.");
+        remoteUpdatedAt = result.updatedAt;
+        state = normalizeState(result.state);
+        lastSyncedState = JSON.parse(JSON.stringify(result.state));
+        currentUser = result.user;
+        cloudConnected = true;
+        activeTab = currentUser.role === "admin" ? "admin" : currentUser.role === "cocina" ? "cocina" : currentUser.role === "caja" ? "caja" : "mesas";
+        persistLocalState();
         render();
+      } catch (error) {
+        if (error.status === 401) {
+          endSession(false);
+          loginError = "La sesión terminó. Ingresa tu PIN para continuar.";
+        } else {
+          posSession = savedToken;
+          try { sessionStorage.setItem(SESSION_KEY, savedToken); } catch (storageError) {}
+          cloudConnected = false;
+          loginError = "No se pudo validar la sesión por un problema de conexión. Revisa internet; se intentará de nuevo al reconectar.";
+        }
+        render();
+      } finally {
+        restoreSessionBusy = false;
       }
-    });
+    }
 
+    async function pollSecureState() {
+      if (!currentUser || !posSession || cloudPollBusy || pendingSaves > 0) return;
+      cloudPollBusy = true;
+      try {
+        const result = await callSecureApi("get", { knownUpdatedAt: remoteUpdatedAt });
+        cloudConnected = true;
+        if (result.updatedAt) remoteUpdatedAt = result.updatedAt;
+        if (result.changed && result.state) {
+          const localCloud = state.cloudConfig;
+          state = normalizeState(result.state);
+          state.cloudConfig = { ...state.cloudConfig, roomId: localCloud.roomId, lastSync: new Date().toLocaleTimeString("es-PE") };
+          lastSyncedState = JSON.parse(JSON.stringify(result.state));
+          verifyCurrentUserAccess();
+          persistLocalState();
+          render();
+        }
+      } catch (error) {
+        if (error.status === 401) {
+          discardQueuedSaves = true;
+          showLoginAfterSessionEnd("La sesión terminó. Ingresa tu PIN para continuar.");
+        } else if (cloudConnected) {
+          cloudConnected = false;
+          render();
+        }
+      } finally {
+        cloudPollBusy = false;
+      }
+    }
+
+    function setLoginRoom(value) {
+      const room = String(value || "").trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9_-]{0,79}$/.test(room)) return;
+      state.cloudConfig.roomId = room;
+      persistLocalState();
+    }
+
+    async function cloneProductionRoom() {
+      if (!isAdmin()) return;
+      const input = document.getElementById("new-room-id-input");
+      const roomId = String(input && input.value || "").trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9_-]{2,79}$/.test(roomId)) {
+        alert("Escribe un código de 3 a 80 caracteres: letras minúsculas, números, guion o guion bajo.");
+        return;
+      }
+      if (!confirm("Se abrirá la sala " + roomId + " con carta, personal y configuración copiados, pero sin ventas, pedidos ni caja de prueba. ¿Continuar?")) return;
+      try {
+        const result = await callSecureApi("clone_room", { targetRoomId: roomId });
+        posSession = result.token;
+        try { sessionStorage.setItem(SESSION_KEY, posSession); } catch (error) {}
+        remoteUpdatedAt = result.updatedAt;
+        state = normalizeState(result.state);
+        currentUser = result.user;
+        lastSyncedState = JSON.parse(JSON.stringify(result.state));
+        cloudConnected = true;
+        persistLocalState();
+        alert("Sala nueva lista: " + roomId + ". Ingresa ese mismo código en cada celular y computadora del restaurante.");
+        render();
+      } catch (error) {
+        alert(error.message);
+      }
+    }
     function addLog(action, customUser = null) {
       const now = new Date();
       state.auditLogs.unshift({
@@ -269,75 +605,100 @@
       if (!currentUser) return;
       const freshUser = state.users.find(u => u.id === currentUser.id);
       if (!freshUser) {
-        alert("Tu cuenta ha sido eliminada del portal por el Administrador.");
-        currentUser = null;
+        showLoginAfterSessionEnd("Tu cuenta ya no está activa. Contacta al Administrador.");
         return;
       }
       if (!freshUser.active) {
-        alert("Tu acceso al sistema ha sido desactivado por el Administrador.");
-        currentUser = null;
+        showLoginAfterSessionEnd("Tu acceso ya no está activo. Contacta al Administrador.");
         return;
       }
       if (freshUser.role !== "admin" && !state.shiftActive) {
-        alert("La jornada laboral ha sido cerrada por el Administrador. Acceso bloqueado hasta el próximo turno.");
-        currentUser = null;
+        showLoginAfterSessionEnd("La jornada terminó. Ingresa de nuevo cuando el Administrador active el turno.");
         return;
       }
       currentUser = freshUser;
     }
 
     function handlePinDigit(digit) {
-      if (pinBuffer.length < 4) {
-        pinBuffer += digit;
-        loginError = "";
-        if (pinBuffer.length === 4) {
-          attemptLogin(pinBuffer);
-        }
+      if (loginBusy || pinBuffer.length >= 4) return;
+      pinBuffer += digit;
+      loginError = "";
+      if (pinBuffer.length === 4) attemptLogin(pinBuffer);
+      render();
+    }
+
+    async function attemptLogin(pin) {
+      if (loginBusy) return;
+      loginBusy = true;
+      loginError = "";
+      render();
+      try {
+        const result = await callSecureApi("login", { pin: String(pin), roomId: state.cloudConfig.roomId }, "");
+        posSession = result.token;
+        try { sessionStorage.setItem(SESSION_KEY, posSession); } catch (error) {}
+        remoteUpdatedAt = result.updatedAt;
+        state = normalizeState(result.state);
+        lastSyncedState = JSON.parse(JSON.stringify(result.state));
+        currentUser = result.user;
+        cloudConnected = true;
+        pinBuffer = "";
+        activeTab = currentUser.role === "admin" ? "admin" : currentUser.role === "cocina" ? "cocina" : currentUser.role === "caja" ? "caja" : "mesas";
+        addLog("Inició sesión en el sistema (" + currentUser.role.toUpperCase() + ")", currentUser.name);
+        persistLocalState();
+        render();
+        saveState();
+      } catch (error) {
+        pinBuffer = "";
+        loginError = error.message || "No se pudo validar el PIN.";
+      } finally {
+        loginBusy = false;
         render();
       }
     }
 
-    function attemptLogin(pin) {
-      const user = state.users.find(u => u.pin === pin);
-      if (!user) {
-        loginError = "PIN incorrecto. Verifica tu código.";
-        pinBuffer = "";
-        return;
-      }
-      if (!user.active) {
-        loginError = "Usuario desactivado o dado de baja. Contacta al Administrador.";
-        pinBuffer = "";
-        return;
-      }
-      if (user.role !== "admin" && !state.shiftActive) {
-        loginError = "JORNADA CERRADA: El administrador cortó el acceso hasta el próximo turno.";
-        pinBuffer = "";
-        return;
-      }
-      currentUser = user;
-      pinBuffer = "";
-      loginError = "";
-      if (user.role === "admin") activeTab = "admin";
-      else if (user.role === "cocina") activeTab = "cocina";
-      else if (user.role === "caja") activeTab = "caja";
-      else activeTab = "mesas";
-      addLog("Inició sesión en el sistema (" + user.role.toUpperCase() + ")", user.name);
-      saveState();
-      render();
-    }
-
-    function logout() {
-      if (currentUser) {
-        addLog("Cerró sesión", currentUser.name);
-        saveState();
-      }
-      currentUser = null;
+    async function logout() {
+      if (logoutInProgress) return;
+      logoutInProgress = true;
+      const token = posSession;
+      const user = currentUser;
+      const roomId = state.cloudConfig.roomId;
+      if (user) addLog("Cerró sesión", user.name);
+      const snapshot = JSON.parse(JSON.stringify(state));
+      const baseSnapshot = JSON.parse(JSON.stringify(lastSyncedState || state));
+      const version = remoteUpdatedAt;
+      const priorSaves = saveQueue.catch(() => {});
+      endSession(false);
       selectedTableId = null;
       checkoutModal = null;
+      tableMoveModal = null;
+      pinBuffer = "";
+      loginError = "";
       render();
+      logoutInProgress = false;
+      if (token) {
+        priorSaves.then(async () => {
+          if (user) await callSecureApi("save", { state: snapshot, baseState: baseSnapshot, baseUpdatedAt: version }, token, roomId).catch(() => {});
+          await callSecureApi("logout", {}, token, roomId).catch(() => {});
+        }).catch(() => {});
+      }
     }
-
     function openTable(tableId) {
+      let existingOrder = state.activeOrders[tableId];
+      if (existingOrder && !(existingOrder.items || []).length && existingOrder.waiterName !== currentUser.name) {
+        const hasActiveTicket = state.kitchenTickets.some(ticket => ticket.tableId === tableId && ticket.status !== "entregado");
+        if (hasActiveTicket) {
+          showToast("Esta mesa conserva una comanda activa de Cocina. Pide al Administrador que la revise.", "warning");
+          return;
+        }
+        delete state.activeOrders[tableId];
+        const table = state.tables.find(candidate => candidate.id === tableId);
+        if (table) table.status = "libre";
+        existingOrder = null;
+      }
+      if (existingOrder && existingOrder.waiterName !== currentUser.name && currentUser.role !== "admin") {
+        showToast("La mesa tiene un pedido abierto asignado a " + existingOrder.waiterName + ". El Administrador puede liberarlo o debes elegir otra mesa.", "warning");
+        return;
+      }
       selectedTableId = tableId;
       if (!state.activeOrders[tableId]) {
         const tbl = state.tables.find(t => t.id === tableId);
@@ -352,6 +713,93 @@
       render();
     }
 
+    function openTableMoveModal() {
+      if (!currentUser || !["admin", "mesero"].includes(currentUser.role)) {
+        alert("Solo un mesero o el Administrador puede cambiar una mesa.");
+        return;
+      }
+      const order = state.activeOrders[selectedTableId];
+      if (!order || !order.items.length) {
+        alert("Agrega consumo al pedido antes de cambiarlo de mesa.");
+        return;
+      }
+      const freeTables = state.tables.filter(table => table.id !== order.tableId && isTableAvailable(table));
+      if (!freeTables.length) {
+        alert("No hay otra mesa libre para trasladar el pedido.");
+        return;
+      }
+      tableMoveModal = { fromTableId: order.tableId };
+      render();
+    }
+
+    function moveOrderToTable(destinationTableId) {
+      if (!currentUser || !["admin", "mesero"].includes(currentUser.role) || !tableMoveModal) return;
+      const fromTableId = tableMoveModal.fromTableId;
+      const order = state.activeOrders[fromTableId];
+      const source = state.tables.find(table => table.id === fromTableId);
+      const destination = state.tables.find(table => table.id === destinationTableId);
+      if (!order || !source || !destination || destinationTableId === fromTableId) {
+        tableMoveModal = null;
+        render();
+        return;
+      }
+      if (!isTableAvailable(destination)) {
+        showToast("Esa mesa ya tiene un pedido o una comanda activa. Actualiza el mapa y elige otra.", "warning");
+        tableMoveModal = null;
+        render();
+        return;
+      }
+      const placeholderOrder = state.activeOrders[destinationTableId];
+      if (placeholderOrder && !(placeholderOrder.items || []).length) delete state.activeOrders[destinationTableId];
+
+      const movedAtMs = Date.now();
+      const sourceName = source.name;
+      const destinationName = destination.name;
+      const itemSnapshot = JSON.parse(JSON.stringify(order.items));
+      const total = order.items.reduce((sum, item) => sum + (Number(item.price) || 0) * (Number(item.qty) || 0), 0);
+      delete state.activeOrders[fromTableId];
+      order.tableId = destinationTableId;
+      order.tableName = destinationName;
+      state.activeOrders[destinationTableId] = order;
+      source.status = "libre";
+      const activeTickets = state.kitchenTickets.filter(ticket => ticket.tableId === fromTableId && ticket.status !== "entregado");
+      activeTickets.forEach(ticket => {
+        ticket.tableId = destinationTableId;
+        ticket.tableName = destinationName;
+      });
+      destination.status = activeTickets.some(ticket => ticket.status === "listo")
+        ? "listo"
+        : activeTickets.length ? "cocina" : "ocupada";
+      const transfer = {
+        id: "TRM-" + movedAtMs.toString().slice(-6),
+        timestamp: movedAtMs,
+        time: new Date(movedAtMs).toLocaleString("es-PE"),
+        fromTableId,
+        fromTableName: sourceName,
+        toTableId: destinationTableId,
+        toTableName: destinationName,
+        waiterName: order.waiterName,
+        movedBy: currentUser.name,
+        itemCount: itemSnapshot.reduce((sum, item) => sum + (Number(item.qty) || 0), 0),
+        total,
+        items: itemSnapshot
+      };
+      state.tableTransfers.unshift(transfer);
+      addLog(`Cambió pedido de ${sourceName} a ${destinationName}; trasladó ${transfer.itemCount} productos por S/ ${total.toFixed(2)}`, currentUser.name);
+      selectedTableId = destinationTableId;
+      tableMoveModal = null;
+      saveState();
+      render();
+    }
+
+    function isTableAvailable(table) {
+      if (!table) return false;
+      const order = state.activeOrders[table.id];
+      const hasItems = Boolean(order && (order.items || []).length);
+      const hasKitchenTicket = state.kitchenTickets.some(ticket => ticket.tableId === table.id && ticket.status !== "entregado");
+      return !hasItems && !hasKitchenTicket;
+    }
+
     function addItemToOrder(productId) {
       if (!selectedTableId) return;
       const prod = state.menu.find(p => p.id === productId);
@@ -362,7 +810,7 @@
         existing.qty += 1;
       } else {
         order.items.push({
-          uid: "it_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+          uid: "it_" + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + "_" + Math.random().toString(36).slice(2, 10)),
           productId: prod.id,
           name: prod.name,
           price: prod.price,
@@ -386,6 +834,10 @@
         alert("Este plato ya fue enviado a cocina. Solo el Administrador puede descontarlo.");
         return;
       }
+      if (delta < 0 && order.items.length === 1 && order.items[idx].qty <= 1 && currentUser.role === "mesero") {
+        showToast("Para liberar una mesa sin enviar, usa «Cancelar borrador». Así queda registrado y no se confunde con un cobro.", "warning");
+        return;
+      }
       order.items[idx].qty += delta;
       if (order.items[idx].qty <= 0) {
         order.items.splice(idx, 1);
@@ -397,6 +849,31 @@
         selectedTableId = null;
       }
       saveState();
+      render();
+    }
+
+    async function cancelUnsentDraftOrder() {
+      const order = state.activeOrders[selectedTableId];
+      if (!order || !currentUser || !["admin", "mesero"].includes(currentUser.role)) return;
+      if (currentUser.role !== "admin" && order.waiterName !== currentUser.name) {
+        showToast("Solo puedes cancelar tu propio borrador. Pide al Administrador que revise este pedido.", "warning");
+        return;
+      }
+      if (order.items.some(item => item.sentToKitchen) || state.kitchenTickets.some(ticket => ticket.tableId === order.tableId && ticket.status !== "entregado")) {
+        showToast("Este pedido ya tiene una comanda activa. Cocina o Caja debe terminar el proceso.", "warning");
+        return;
+      }
+      const total = order.items.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.qty || 0), 0);
+      if (!confirm(`¿Cancelar el borrador de ${order.tableName}? No se registrará una venta y la mesa quedará libre${total ? ` (S/ ${total.toFixed(2)})` : ""}.`)) return;
+      const tableName = order.tableName;
+      const waiterName = order.waiterName;
+      delete state.activeOrders[order.tableId];
+      const table = state.tables.find(candidate => candidate.id === order.tableId);
+      if (table) table.status = "libre";
+      addLog(`Canceló borrador no enviado de ${tableName}`, currentUser.name);
+      selectedTableId = null;
+      const confirmed = await saveState();
+      if (confirmed) showToast(`${tableName} quedó libre. El borrador de ${waiterName} se canceló sin registrar una venta.`, "success");
       render();
     }
 
@@ -413,37 +890,59 @@
       }
     }
 
-    function sendOrderToKitchen() {
+    async function sendOrderToKitchen() {
+      if (kitchenSendBusy) return;
       const order = state.activeOrders[selectedTableId];
       if (!order) return;
       const pendingItems = order.items.filter(i => !i.sentToKitchen);
       if (pendingItems.length === 0) {
-        alert("No hay ítems nuevos por enviar a cocina.");
+        showToast("No hay artículos nuevos por enviar a Cocina.");
         return;
       }
+      kitchenSendBusy = true;
+      pendingItems.forEach(i => { i.sentToKitchen = true; });
       const ticket = {
-        id: "KDS-" + Math.floor(1000 + Math.random() * 9000),
+        id: "KDS-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8),
         tableId: order.tableId,
         tableName: order.tableName,
-        waiterName: currentUser.name,
+        waiterName: order.waiterName,
         createdAt: new Date().toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" }),
         timestamp: Date.now(),
         status: "pendiente",
         items: pendingItems.map(i => ({ ...i }))
       };
-      pendingItems.forEach(i => { i.sentToKitchen = true; });
       const tbl = state.tables.find(t => t.id === selectedTableId);
       tbl.status = "cocina";
       state.kitchenTickets.unshift(ticket);
       addLog(`Envió comanda ${ticket.id} (${order.tableName}) a cocina`);
-      playBeep(920);
-      saveState();
+      render();
+      let confirmed = false;
+      try {
+        confirmed = await saveState();
+      } catch (error) {
+        showToast("No se pudo confirmar el envío. Revisa la conexión y vuelve a intentarlo.", "warning");
+      } finally {
+        kitchenSendBusy = false;
+      }
+      if (confirmed) {
+        playBeep(920);
+        showToast(`Comanda de ${order.tableName} enviada a Cocina.`, "success");
+      }
       render();
     }
 
     function updateKitchenTicketStatus(ticketId, newStatus) {
+      if (!canManageKitchen()) {
+        alert("Solo el personal de Cocina o el Administrador puede cambiar el estado de una comanda.");
+        return;
+      }
       const ticket = state.kitchenTickets.find(t => t.id === ticketId);
       if (!ticket) return;
+      const nextStatus = { pendiente: "preparando", preparando: "listo", listo: "entregado" }[ticket.status];
+      if (nextStatus !== newStatus) {
+        alert("Ese cambio de estado no está permitido.");
+        return;
+      }
       ticket.status = newStatus;
       if (newStatus === "listo") {
         ticket.readyAt = new Date().toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" });
@@ -461,6 +960,14 @@
     }
 
     function openCheckout(tableId) {
+      if (!canChargeOrders()) {
+        alert("Tu perfil no tiene permiso para cobrar pedidos.");
+        return;
+      }
+      if (!state.cashRegister.isOpen) {
+        alert("Caja está cerrada. El Administrador o Caja debe abrirla e ingresar el fondo inicial antes de cobrar.");
+        return;
+      }
       const order = state.activeOrders[tableId];
       if (!order || order.items.length === 0) return;
       const subtotal = order.items.reduce((acc, i) => acc + i.price * i.qty, 0);
@@ -469,34 +976,53 @@
         method: "Yape",
         receivedCash: subtotal.toFixed(2),
         opCode: "",
+        methodDetail: "",
         discount: 0
       };
       render();
     }
 
     function processPayment() {
+      if (!canChargeOrders()) {
+        alert("Tu perfil no tiene permiso para confirmar cobros.");
+        checkoutModal = null;
+        render();
+        return;
+      }
+      if (!state.cashRegister.isOpen) {
+        alert("No se puede cobrar con Caja cerrada. Ábrela primero desde la pantalla Caja.");
+        checkoutModal = null;
+        render();
+        return;
+      }
       if (!checkoutModal) return;
       const order = state.activeOrders[checkoutModal.tableId];
       if (!order) return;
       const subtotal = order.items.reduce((acc, i) => acc + i.price * i.qty, 0);
       const discount = Math.max(0, Number(checkoutModal.discount) || 0);
       const total = Math.max(0, subtotal - discount);
-      const received = Number(checkoutModal.receivedCash) || total;
+      const received = Number(checkoutModal.receivedCash);
       const change = checkoutModal.method === "Efectivo" ? Math.max(0, received - total) : 0;
 
-      if (checkoutModal.method === "Efectivo" && received < total) {
-        alert("El monto recibido en efectivo es menor al total a cobrar.");
+      if (checkoutModal.method === "Efectivo" && (!Number.isFinite(received) || received < total)) {
+        alert("Ingresa un monto válido, igual o mayor al total a cobrar.");
+        return;
+      }
+      if (checkoutModal.method === "Otros" && !String(checkoutModal.methodDetail || "").trim()) {
+        alert("Indica el medio usado (por ejemplo, depósito, QR o billetera digital).");
         return;
       }
 
       const sale = {
         id: "BOL-" + Date.now().toString().slice(-6),
+        timestamp: Date.now(),
         date: new Date().toLocaleDateString("es-PE"),
         time: new Date().toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" }),
         tableName: order.tableName,
         waiterName: order.waiterName,
         cashierName: currentUser.name,
         method: checkoutModal.method,
+        methodDetail: String(checkoutModal.methodDetail || "").trim(),
         opCode: checkoutModal.opCode.trim(),
         items: order.items.map(i => ({ ...i })),
         subtotal,
@@ -543,10 +1069,10 @@
           <div>Subtotal: S/ ${sale.subtotal.toFixed(2)}</div>
           ${sale.discount > 0 ? `<div>Descuento: -S/ ${sale.discount.toFixed(2)}</div>` : ""}
           <strong style="font-size:14px;">TOTAL: S/ ${sale.total.toFixed(2)}</strong><br/>
-          <div>Método: ${sale.method} ${sale.opCode ? `(Op: ${sale.opCode})` : ""}</div>
+          <div>Método: ${sale.method} ${sale.methodDetail ? `(${sale.methodDetail})` : ""} ${sale.opCode ? `(Op: ${sale.opCode})` : ""}</div>
           ${sale.method === "Efectivo" ? `<div>Recibido: S/ ${sale.received.toFixed(2)} | Vuelto: S/ ${sale.change.toFixed(2)}</div>` : ""}
         </div>
-        <div style="text-align:center; margin-top:8px;">¡Gracias por preferir Sabor Norteñito!</div>
+        <div style="text-align:center; margin-top:8px;">¡Gracias por preferir El Norteñito!</div>
       `;
       printArea.classList.remove("hidden");
       window.print();
@@ -554,7 +1080,7 @@
     }
 
     function voidSale(saleId) {
-      if (currentUser.role !== "admin") return;
+      if (!isAdmin()) return;
       const sale = state.salesHistory.find(s => s.id === saleId);
       if (!sale || sale.status === "anulado") return;
       const reason = prompt(`Motivo para anular la boleta ${sale.id} (S/ ${sale.total.toFixed(2)}):`);
@@ -567,60 +1093,213 @@
     }
 
     function addCashExpense() {
+      if (!currentUser || !["admin", "caja"].includes(currentUser.role)) {
+        alert("Solo Administración o Caja puede registrar gastos.");
+        return;
+      }
+      if (!state.cashRegister.isOpen) {
+        alert("Abre Caja antes de registrar gastos.");
+        return;
+      }
+      const categoryInput = document.getElementById("expense-category-input");
+      const category = (categoryInput && categoryInput.value) || "Otros";
       const desc = prompt("Concepto del gasto de caja chica (ej. Hielo, Limones, Gas):");
       if (!desc || !desc.trim()) return;
       const amount = parseFloat(prompt("Monto gastado en Soles (ej. 15.50):"));
-      if (isNaN(amount) || amount <= 0) return;
+      if (!Number.isFinite(amount) || amount <= 0) {
+        alert("Ingresa un monto mayor a cero.");
+        return;
+      }
       state.cashRegister.expenses.unshift({
         id: "exp_" + Date.now(),
+        timestamp: Date.now(),
         time: new Date().toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" }),
         desc: desc.trim(),
+        category,
         amount,
         user: currentUser.name
       });
-      addLog(`Registró salida de caja: ${desc.trim()} (-S/ ${amount.toFixed(2)})`);
+      addLog(`Registró gasto de caja (${category}): ${desc.trim()} (-S/ ${amount.toFixed(2)})`);
+      saveState();
+      render();
+    }
+
+    function addExpenseCategory() {
+      if (!currentUser || !["admin", "caja"].includes(currentUser.role)) return;
+      const category = prompt("Nombre de la nueva categoría de gasto (ej. Pago de personal):");
+      if (!category || !category.trim()) return;
+      const clean = category.trim().slice(0, 40);
+      if (state.expenseCategories.some(c => c.toLowerCase() === clean.toLowerCase())) {
+        alert("Esa categoría ya existe.");
+        return;
+      }
+      state.expenseCategories.push(clean);
+      addLog(`Agregó categoría de gasto: ${clean}`);
+      saveState();
+      render();
+    }
+
+    function openCashRegister() {
+      if (!currentUser || !["admin", "caja"].includes(currentUser.role)) {
+        alert("Solo Administración o Caja puede abrir la caja.");
+        return;
+      }
+      if (state.cashRegister.isOpen) {
+        alert("La caja ya está abierta.");
+        return;
+      }
+      const openingCash = parseFloat(prompt("Fondo inicial de efectivo para esta caja (S/):", "0.00"));
+      if (!Number.isFinite(openingCash) || openingCash < 0) {
+        alert("Ingresa un fondo inicial válido, igual o mayor a cero.");
+        return;
+      }
+      const openedAtMs = Date.now();
+      state.cashRegister = {
+        ...state.cashRegister,
+        version: 2,
+        isOpen: true,
+        openedAt: new Date(openedAtMs).toLocaleString("es-PE"),
+        openedAtMs,
+        openedBy: currentUser.name,
+        openingCash,
+        expenses: []
+      };
+      addLog(`Abrió Caja con fondo inicial de S/ ${openingCash.toFixed(2)}`);
       saveState();
       render();
     }
 
     function closeCashShift() {
-      const validSales = state.salesHistory.filter(s => s.status === "pagado");
-      const totalYape = validSales.filter(s => s.method === "Yape").reduce((a, b) => a + b.total, 0);
-      const totalPlin = validSales.filter(s => s.method === "Plin").reduce((a, b) => a + b.total, 0);
-      const totalCash = validSales.filter(s => s.method === "Efectivo").reduce((a, b) => a + b.total, 0);
-      const totalCard = validSales.filter(s => s.method === "Tarjeta").reduce((a, b) => a + b.total, 0);
-      const totalExp = state.cashRegister.expenses.reduce((a, b) => a + b.amount, 0);
-      const expectedCash = state.cashRegister.openingCash + totalCash - totalExp;
+      if (!currentUser || !["admin", "caja"].includes(currentUser.role)) {
+        alert("Solo Administración o Caja puede realizar el arqueo.");
+        return;
+      }
+      if (!state.cashRegister.isOpen) {
+        alert("La caja ya está cerrada. Usa Abrir / Iniciar Caja antes de cerrar.");
+        return;
+      }
+      const openedAtMs = Number(state.cashRegister.openedAtMs) || 0;
+      const firstClosure = state.cashClosures.length === 0;
+      const validSales = state.salesHistory.filter(s => s.status === "pagado" && (
+        Number.isFinite(Number(s.timestamp)) ? Number(s.timestamp) >= openedAtMs : firstClosure
+      ));
+      const methods = Array.from(new Set([...(state.paymentMethods || DEFAULT_STATE.paymentMethods), ...validSales.map(s => s.method || "Otros")]));
+      const paymentBreakdown = methods.map(method => {
+        const methodSales = validSales.filter(s => (s.method || "Otros") === method);
+        return { method, count: methodSales.length, total: methodSales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0) };
+      });
+      const totalSales = validSales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0);
+      const totalCash = validSales.filter(s => s.method === "Efectivo").reduce((sum, sale) => sum + (Number(sale.total) || 0), 0);
+      const cashReceived = validSales.filter(s => s.method === "Efectivo").reduce((sum, sale) => sum + (Number(sale.received) || Number(sale.total) || 0), 0);
+      const cashChange = validSales.filter(s => s.method === "Efectivo").reduce((sum, sale) => sum + (Number(sale.change) || 0), 0);
+      const expenses = state.cashRegister.expenses.map(exp => ({ ...exp, amount: Number(exp.amount) || 0, category: exp.category || "Otros" }));
+      const totalExp = expenses.reduce((sum, exp) => sum + exp.amount, 0);
+      const expectedCash = (Number(state.cashRegister.openingCash) || 0) + totalCash - totalExp;
 
       const counted = parseFloat(prompt(`Arqueo de Efectivo.\nEfectivo esperado en caja: S/ ${expectedCash.toFixed(2)}\nIngresa el efectivo contado físico:`, expectedCash.toFixed(2)));
-      if (isNaN(counted)) return;
+      if (!Number.isFinite(counted) || counted < 0) {
+        alert("Ingresa el efectivo contado, igual o mayor a cero.");
+        return;
+      }
 
+      const closedAtMs = Date.now();
+      const itemTotals = new Map();
+      validSales.forEach(sale => (sale.items || []).forEach(item => {
+        const name = item.name || "Producto";
+        const current = itemTotals.get(name) || { name, qty: 0, total: 0 };
+        current.qty += Number(item.qty) || 0;
+        current.total += (Number(item.qty) || 0) * (Number(item.price) || 0);
+        itemTotals.set(name, current);
+      }));
       const closure = {
         id: "CIE-" + Date.now().toString().slice(-5),
-        date: new Date().toLocaleString("es-PE"),
+        openedAtMs,
+        openedAt: state.cashRegister.openedAt,
+        openedBy: state.cashRegister.openedBy,
+        closedAtMs,
+        date: new Date(closedAtMs).toLocaleString("es-PE"),
         closedBy: currentUser.name,
-        totalYape,
-        totalPlin,
-        totalCard,
+        openingCash: Number(state.cashRegister.openingCash) || 0,
+        receiptCount: validSales.length,
+        totalSales,
+        paymentBreakdown,
         totalCash,
+        cashReceived,
+        cashChange,
+        expenses,
         totalExp,
         expectedCash,
         countedCash: counted,
-        diff: counted - expectedCash
+        diff: counted - expectedCash,
+        itemSummary: Array.from(itemTotals.values()).sort((a, b) => b.qty - a.qty),
+        sales: JSON.parse(JSON.stringify(validSales))
       };
       state.cashClosures.unshift(closure);
-      state.cashRegister.openingCash = counted;
+      state.cashRegister.isOpen = false;
+      state.cashRegister.openingCash = 0;
+      state.cashRegister.openedAt = "";
+      state.cashRegister.openedAtMs = 0;
+      state.cashRegister.openedBy = "";
       state.cashRegister.expenses = [];
+      state.cashRegister.lastClosedAtMs = closedAtMs;
       addLog(`Realizó cierre/arqueo de caja ${closure.id} (Diferencia: S/ ${closure.diff.toFixed(2)})`);
       saveState();
       render();
     }
 
+    function printCashClosureReport(closureId) {
+      const closure = state.cashClosures.find(c => c.id === closureId);
+      if (!closure) return;
+      const paymentRows = (closure.paymentBreakdown || []).map(p => `<tr><td>${p.method}</td><td>${p.count}</td><td style="text-align:right">S/ ${(Number(p.total) || 0).toFixed(2)}</td></tr>`).join("");
+      const expenseRows = (closure.expenses || []).map(e => `<tr><td>${e.time || "—"}</td><td>${e.category || "Otros"}</td><td>${e.desc || "Gasto"}</td><td>${e.user || "—"}</td><td style="text-align:right">S/ ${(Number(e.amount) || 0).toFixed(2)}</td></tr>`).join("");
+      const itemRows = (closure.itemSummary || []).map(i => `<tr><td>${i.name}</td><td>${i.qty}</td><td style="text-align:right">S/ ${(Number(i.total) || 0).toFixed(2)}</td></tr>`).join("");
+      const saleSections = (closure.sales || []).map(s => `
+        <section style="border-top:1px dashed #777;padding:6px 0">
+          <strong>${s.id} · ${s.date || ""} ${s.time || ""}</strong><br/>
+          ${s.tableName || ""} · Mesero: ${s.waiterName || "—"} · Caja: ${s.cashierName || "—"}<br/>
+          ${(s.items || []).map(i => `<div>${i.qty} × ${i.name} — S/ ${((Number(i.qty) || 0) * (Number(i.price) || 0)).toFixed(2)}${i.note ? ` (${i.note})` : ""}</div>`).join("")}
+          <div>Pago: ${s.method || "—"}${s.methodDetail ? ` · ${s.methodDetail}` : ""}${s.opCode ? ` · Ref: ${s.opCode}` : ""} · Total: S/ ${(Number(s.total) || 0).toFixed(2)}</div>
+        </section>
+      `).join("");
+      const printArea = document.getElementById("print-ticket-area");
+      printArea.innerHTML = `
+        <div style="text-align:center;border-bottom:1px solid #000;padding-bottom:8px;margin-bottom:8px">
+          <h1 style="font-size:18px;margin:0">${state.businessName}</h1>
+          <strong>REPORTE DETALLADO DE CAJA · ${closure.id}</strong><br/>
+          Apertura: ${closure.openedAt || "—"} (${closure.openedBy || "—"})<br/>
+          Cierre: ${closure.date} (${closure.closedBy})
+        </div>
+        <h2>Resumen de ventas (${closure.receiptCount || 0} comprobantes)</h2>
+        <table style="width:100%;border-collapse:collapse"><thead><tr><th align="left">Medio</th><th>Cant.</th><th align="right">Total</th></tr></thead><tbody>${paymentRows}</tbody></table>
+        <p><strong>VENTAS TOTALES: S/ ${(Number(closure.totalSales) || 0).toFixed(2)}</strong></p>
+        <h2>Arqueo de efectivo</h2>
+        <div>Fondo inicial: S/ ${(Number(closure.openingCash) || 0).toFixed(2)}</div>
+        <div>Ventas en efectivo: S/ ${(Number(closure.totalCash) || 0).toFixed(2)}</div>
+        <div>Efectivo recibido: S/ ${(Number(closure.cashReceived) || 0).toFixed(2)} · Vuelto: S/ ${(Number(closure.cashChange) || 0).toFixed(2)}</div>
+        <div>Gastos: − S/ ${(Number(closure.totalExp) || 0).toFixed(2)}</div>
+        <div><strong>Efectivo esperado: S/ ${(Number(closure.expectedCash) || 0).toFixed(2)}</strong></div>
+        <div><strong>Efectivo contado: S/ ${(Number(closure.countedCash) || 0).toFixed(2)}</strong></div>
+        <div><strong>Diferencia: S/ ${(Number(closure.diff) || 0).toFixed(2)}</strong></div>
+        <h2>Gastos por categoría (${(closure.expenses || []).length})</h2>
+        <table style="width:100%;border-collapse:collapse"><thead><tr><th align="left">Hora</th><th align="left">Categoría</th><th align="left">Concepto</th><th align="left">Registró</th><th align="right">Importe</th></tr></thead><tbody>${expenseRows || `<tr><td colspan="5">Sin gastos</td></tr>`}</tbody></table>
+        <p><strong>Total de gastos: S/ ${(Number(closure.totalExp) || 0).toFixed(2)}</strong></p>
+        <h2>Productos vendidos</h2>
+        <table style="width:100%;border-collapse:collapse"><thead><tr><th align="left">Producto</th><th>Cant.</th><th align="right">Total</th></tr></thead><tbody>${itemRows || `<tr><td colspan="3">Sin ventas</td></tr>`}</tbody></table>
+        <h2>Detalle de cada venta</h2>${saleSections || `<p>Sin ventas registradas.</p>`}
+        <footer style="border-top:1px solid #000;margin-top:10px;padding-top:6px;text-align:center">Fin del reporte · ${new Date(closure.closedAtMs).toLocaleString("es-PE")}</footer>
+      `;
+      printArea.classList.remove("hidden");
+      printArea.classList.add("report-print");
+      window.print();
+      printArea.classList.remove("report-print");
+      printArea.classList.add("hidden");
+    }
+
     function toggleWorkShift() {
-      if (currentUser.role !== "admin") return;
+      if (!isAdmin()) return;
       const nextState = !state.shiftActive;
       const msg = nextState
-        ? "¿Deseas ABRIR la jornada laboral de Sabor Norteñito? Todo el personal activo podrá volver a ingresar."
+        ? "¿Deseas ABRIR la jornada laboral de El Norteñito? Todo el personal activo podrá volver a ingresar."
         : "¿Deseas CORTAR / CERRAR la jornada laboral ahora? Se bloqueará el acceso inmediato a meseros, cocina y caja hasta que vuelvas a abrir turno.";
       if (!confirm(msg)) return;
       state.shiftActive = nextState;
@@ -631,6 +1310,7 @@
     }
 
     function addStaffMember() {
+      if (!isAdmin()) return;
       const name = prompt("Nombre completo de la trabajadora o trabajador:");
       if (!name || !name.trim()) return;
       const role = prompt("Rol exacto (escribe: mesero, cocina, caja o admin):", "mesero");
@@ -659,7 +1339,165 @@
       render();
     }
 
+    function changeStaffPin(userId) {
+      if (!isAdmin()) return;
+      const user = state.users.find(u => u.id === userId);
+      if (!user) return;
+      const pin = prompt(`Nuevo PIN de 4 dígitos para ${user.name}:`);
+      if (pin === null) return;
+      const cleanPin = pin.trim();
+      if (!/^\d{4}$/.test(cleanPin)) {
+        alert("El PIN debe tener exactamente 4 números.");
+        return;
+      }
+      if (state.users.some(u => u.id !== userId && u.pin === cleanPin)) {
+        alert("Ese PIN ya está siendo usado por otra persona.");
+        return;
+      }
+      user.pin = cleanPin;
+      addLog(`Cambió el PIN de acceso de ${user.name}`);
+      saveState();
+      render();
+    }
+
+    function renderBrandMark(className) {
+      const safeLogo = typeof state.logoDataUrl === "string" && /^data:image\/(jpeg|png|webp);base64,/.test(state.logoDataUrl);
+      return safeLogo
+        ? `<img src="${state.logoDataUrl}" alt="Logo ${state.businessName}" class="${className} object-cover rounded-xl" />`
+        : `<div class="${className} rounded-xl bg-orange-600 flex items-center justify-center font-black text-white">EN</div>`;
+    }
+
+    function formatColombiaDateTime(now = new Date()) {
+      const options = { timeZone: "America/Bogota" };
+      const time = new Intl.DateTimeFormat("es-CO", { ...options, hour: "numeric", minute: "2-digit", hour12: true }).format(now);
+      const rawDate = new Intl.DateTimeFormat("es-CO", { ...options, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(now);
+      const date = rawDate.charAt(0).toLocaleUpperCase("es-CO") + rawDate.slice(1);
+      return { time, date };
+    }
+
+    function updateLoginClock() {
+      const timeNode = document.getElementById("login-clock");
+      const dateNode = document.getElementById("login-date");
+      if (!timeNode || !dateNode) return;
+      const now = formatColombiaDateTime();
+      timeNode.textContent = now.time;
+      dateNode.textContent = now.date;
+    }
+
+    function saveBusinessBrand() {
+      if (!isAdmin()) return;
+      const input = document.getElementById("business-name-input");
+      const name = input && input.value.trim();
+      if (!name) {
+        alert("Escribe el nombre del negocio.");
+        return;
+      }
+      state.businessName = name.slice(0, 60);
+      document.title = `${state.businessName} POS — Sistema Integral v3.0`;
+      setupPWA(state.businessName, state.logoDataUrl);
+      addLog(`Actualizó la marca del negocio a ${state.businessName}`);
+      saveState();
+      render();
+    }
+
+    function handleLogoUpload(input) {
+      if (!isAdmin()) return;
+      const file = input && input.files && input.files[0];
+      if (!file) return;
+      if (!file.type.startsWith("image/")) {
+        alert("Selecciona un archivo de imagen.");
+        input.value = "";
+        return;
+      }
+      const objectUrl = URL.createObjectURL(file);
+      const image = new Image();
+      image.onload = () => {
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(1, 256 / Math.max(image.width, image.height));
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(objectUrl);
+        const logo = [0.82, 0.68, 0.52].map(quality => canvas.toDataURL("image/jpeg", quality)).find(data => data.length <= 180000);
+        if (!logo) {
+          alert("La foto sigue siendo demasiado grande. Elige otra imagen más sencilla.");
+          input.value = "";
+          return;
+        }
+        state.logoDataUrl = logo;
+        setupPWA(state.businessName, state.logoDataUrl);
+        addLog("Actualizó el logo del negocio");
+        saveState();
+        render();
+      };
+      image.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        alert("No se pudo abrir esa imagen.");
+      };
+      image.src = objectUrl;
+    }
+
+    function clearBusinessLogo() {
+      if (!isAdmin()) return;
+      state.logoDataUrl = "";
+      setupPWA(state.businessName, "");
+      addLog("Quitó la foto del logo; se muestra el distintivo predeterminado");
+      saveState();
+      render();
+    }
+
+    function handleLoginBackgroundUpload(input) {
+      if (!isAdmin()) return;
+      const file = input && input.files && input.files[0];
+      if (!file) return;
+      if (!file.type.startsWith("image/")) {
+        alert("Selecciona una foto o imagen para el fondo.");
+        input.value = "";
+        return;
+      }
+      const objectUrl = URL.createObjectURL(file);
+      const image = new Image();
+      image.onload = () => {
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(1, 1280 / image.width, 800 / image.height);
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        const context = canvas.getContext("2d");
+        if (!context) {
+          URL.revokeObjectURL(objectUrl);
+          alert("No se pudo procesar esa imagen.");
+          return;
+        }
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(objectUrl);
+        const background = [0.76, 0.62, 0.48, 0.36].map(quality => canvas.toDataURL("image/jpeg", quality)).find(data => data.length <= 380000);
+        if (!background) {
+          alert("La imagen es demasiado pesada. Prueba con una foto más pequeña.");
+          input.value = "";
+          return;
+        }
+        state.loginBackgroundDataUrl = background;
+        addLog("Actualizó la foto de fondo de la pantalla de ingreso");
+        saveState();
+        render();
+      };
+      image.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        alert("No se pudo abrir esa imagen.");
+      };
+      image.src = objectUrl;
+    }
+
+    function clearLoginBackground() {
+      if (!isAdmin()) return;
+      state.loginBackgroundDataUrl = "";
+      addLog("Quitó la foto de fondo del ingreso");
+      saveState();
+      render();
+    }
+
     function toggleStaffActive(userId) {
+      if (!isAdmin()) return;
       const u = state.users.find(x => x.id === userId);
       if (!u || u.id === currentUser.id) return;
       u.active = !u.active;
@@ -669,6 +1507,7 @@
     }
 
     function deleteStaffMember(userId) {
+      if (!isAdmin()) return;
       const u = state.users.find(x => x.id === userId);
       if (!u || u.id === currentUser.id) return;
       if (!confirm(`¿Eliminar definitivamente a "${u.name}" del portal (por renuncia o baja)?\nSe revocará su PIN y cerrará su acceso al instante.`)) return;
@@ -679,6 +1518,7 @@
     }
 
     function addMenuProduct() {
+      if (!isAdmin()) return;
       const name = prompt("Nombre del plato o bebida:");
       if (!name || !name.trim()) return;
       const category = prompt("Categoría (ej. Platos de Fondo, Marinos y Entradas, Bebidas, Piqueos):", "Platos de Fondo");
@@ -697,6 +1537,7 @@
     }
 
     function toggleProductStock(prodId) {
+      if (!isAdmin()) return;
       const p = state.menu.find(x => x.id === prodId);
       if (!p) return;
       p.available = !p.available;
@@ -706,6 +1547,7 @@
     }
 
     function addNewTable() {
+      if (!isAdmin()) return;
       const name = prompt("Nombre de la nueva mesa (ej. Mesa 9, Terraza 3):");
       if (!name || !name.trim()) return;
       const zone = prompt("Zona (ej. Salón, Terraza, Barra, Delivery / Llevar):", "Salón");
@@ -721,41 +1563,22 @@
     }
 
     function saveCloudConfigFromUI() {
-      const urlInput = document.getElementById("sb-url-input");
-      const keyInput = document.getElementById("sb-key-input");
-      const roomInput = document.getElementById("sb-room-input");
-      const enabledInput = document.getElementById("sb-enabled-input");
-      if (!urlInput || !keyInput || !roomInput || !enabledInput) return;
-
-      state.cloudConfig.url = urlInput.value.trim();
-      state.cloudConfig.anonKey = keyInput.value.trim();
-      state.cloudConfig.roomId = (roomInput.value.trim() || "sabor-nortenito-principal");
-      state.cloudConfig.enabled = enabledInput.checked;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-
-      if (state.cloudConfig.enabled) {
-        connectSupabaseRealtime().then(() => {
-          pushStateToSupabase();
-          addLog("Activó sincronización en la nube entre dispositivos");
-          saveState(false, true);
-          render();
-        });
-      } else {
-        addLog("Desactivó sincronización en la nube");
-        saveState(false, true);
-        render();
-      }
+      if (!isAdmin()) return;
+      alert("La conexión protegida ya está configurada. Para separar las pruebas del local, crea una sala operativa limpia aquí.");
     }
-
     function exportBackupJSON() {
-      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+      if (!isAdmin()) return;
+      const safeState = JSON.parse(JSON.stringify(state));
+      (safeState.users || []).forEach(employee => { delete employee.pin; });
+      const blob = new Blob([JSON.stringify(safeState, null, 2)], { type: "application/json" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = `Respaldo_SaborNortenito_${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `Respaldo_ElNortenito_${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
     }
 
     function exportSalesCSV() {
+      if (!currentUser || !["admin", "caja"].includes(currentUser.role)) return;
       const rows = [["Boleta", "Fecha", "Hora", "Mesa", "Mesero", "Cajero", "Metodo", "Cod_Operacion", "Subtotal", "Descuento", "Total", "Estado"]];
       state.salesHistory.forEach(s => {
         rows.push([s.id, s.date, s.time, s.tableName, s.waiterName, s.cashierName, s.method, s.opCode || "-", s.subtotal.toFixed(2), s.discount.toFixed(2), s.total.toFixed(2), s.status]);
@@ -764,7 +1587,7 @@
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = `Historial_Ventas_SaborNortenito_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `Historial_Ventas_ElNortenito_${new Date().toISOString().slice(0, 10)}.csv`;
       a.click();
     }
 
@@ -775,6 +1598,14 @@
         return;
       }
 
+      if (!canAccessTab(activeTab)) {
+        activeTab = currentUser.role === "cocina" ? "cocina"
+          : currentUser.role === "caja" ? "caja"
+          : currentUser.role === "admin" ? "admin"
+          : "mesas";
+        checkoutModal = null;
+      }
+
       const activeKitchenCount = state.kitchenTickets.filter(t => t.status === "pendiente" || t.status === "preparando").length;
 
       root.innerHTML = `
@@ -782,12 +1613,14 @@
           <aside class="hidden md:flex md:w-64 bg-slate-900 border-r border-slate-800 flex-col justify-between p-4 shrink-0">
             <div>
               <div class="flex items-center gap-3 pb-4 border-b border-slate-800">
-                <div class="w-10 h-10 rounded-xl bg-orange-600 flex items-center justify-center font-black text-white text-sm">SN</div>
+                ${renderBrandMark("w-10 h-10 text-sm shrink-0")}
                 <div>
                   <h1 class="font-bold text-sm text-white leading-tight">${state.businessName}</h1>
                   <span class="text-xs px-2 py-0.5 rounded-full ${state.shiftActive ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400"}">
                     ${state.shiftActive ? "● Jornada Activa" : "● Jornada Cerrada"}
                   </span>
+                  <span class="block text-[10px] mt-1 ${cloudConnected ? "text-emerald-400" : "text-amber-300"}">${cloudConnected ? "● Nube conectada" : "● Reconectando nube"}</span>
+                  <span class="block text-[10px] text-slate-500 mt-1">Sala: ${state.cloudConfig.roomId}</span>
                 </div>
               </div>
 
@@ -811,12 +1644,14 @@
           <main class="flex-1 flex flex-col min-w-0">
             <header class="md:hidden bg-slate-900 border-b border-slate-800 px-4 py-3 flex items-center justify-between sticky top-0 z-30">
               <div class="flex items-center gap-2">
-                <span class="px-2 py-1 rounded-lg bg-orange-600 font-black text-xs">SN</span>
+                ${renderBrandMark("w-8 h-8 text-[10px] shrink-0")}
                 <div>
                   <div class="font-bold text-sm leading-none">${currentUser.name}</div>
                   <div class="text-[11px] ${state.shiftActive ? "text-emerald-400" : "text-red-400"}">
                     ${state.shiftActive ? "● Turno Activo" : "● Turno Cortado"} · ${currentUser.role.toUpperCase()}
                   </div>
+                  <div class="text-[10px] ${cloudConnected ? "text-emerald-400" : "text-amber-300"}">${cloudConnected ? "● En línea" : "● Reconectando"}</div>
+                  <div class="text-[10px] text-slate-400">Sala: ${state.cloudConfig.roomId}</div>
                 </div>
               </div>
               <button onclick="logout()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-red-400 font-semibold">Salir</button>
@@ -837,15 +1672,16 @@
         </div>
 
         ${checkoutModal ? renderCheckoutModal() : ""}
+        ${tableMoveModal ? renderTableMoveModal() : ""}
       `;
     }
 
     function renderNavButtons(kitchenCount, isMobile) {
       const items = [
-        { id: "mesas", label: "Salón / Pedidos", icon: "🍽️", roles: ["admin", "mesero", "caja"] },
-        { id: "cocina", label: "Cocina", icon: "🔥", badge: kitchenCount, roles: ["admin", "cocina", "mesero"] },
+        { id: "mesas", label: "Salón / Pedidos", icon: "🍽️", roles: ["admin", "mesero"] },
+        { id: "cocina", label: "Cocina", icon: "🔥", badge: kitchenCount, roles: ["admin", "cocina"] },
         { id: "caja", label: "Caja / Cobros", icon: "💵", roles: ["admin", "caja"] },
-        { id: "historial", label: "Historial", icon: "📜", roles: ["admin", "caja", "mesero"] },
+        { id: "historial", label: "Historial", icon: "📜", roles: ["admin", "caja"] },
         { id: "admin", label: "Admin / Turno", icon: "⚙️", roles: ["admin"] }
       ].filter(i => i.roles.includes(currentUser.role));
 
@@ -870,51 +1706,88 @@
     }
 
     function renderLoginScreen() {
+      const now = formatColombiaDateTime();
+      const safeBackground = typeof state.loginBackgroundDataUrl === "string" && /^data:image\/(jpeg|png|webp);base64,/.test(state.loginBackgroundDataUrl)
+        ? state.loginBackgroundDataUrl
+        : "";
+      const heroBackground = safeBackground
+        ? `background-image:linear-gradient(180deg,rgba(12,18,34,.40),rgba(9,14,29,.92)),url("${safeBackground}")`
+        : "background-image:radial-gradient(ellipse at 75% 78%,rgba(86,63,113,.35),transparent 40%),linear-gradient(145deg,#65352f 0%,#2c202d 47%,#0b1120 82%)";
       return `
-        <div class="min-h-screen flex items-center justify-center p-4 bg-slate-950">
-          <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl">
-            <div class="text-center mb-5">
-              <div class="w-14 h-14 mx-auto rounded-2xl bg-orange-600 flex items-center justify-center text-xl font-black text-white mb-3">SN</div>
-              <h1 class="text-xl font-bold text-white">${state.businessName}</h1>
-              <div class="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold ${state.shiftActive ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30" : "bg-red-500/15 text-red-400 border border-red-500/30"}">
-                ${state.shiftActive ? "● JORNADA LABORAL ABIERTA" : "● JORNADA CERRADA (SOLO ADMINISTRADOR)"}
+        <div class="login-layout">
+          <section class="login-hero" style='${heroBackground}'>
+            <div class="flex items-center gap-3">
+              ${renderBrandMark("w-12 h-12 text-sm shrink-0")}
+              <div class="min-w-0">
+                <h1 class="text-lg sm:text-xl font-bold text-white truncate">${state.businessName}</h1>
+                <span class="text-xs text-white/65">Sistema de restaurante</span>
               </div>
             </div>
 
-            <div class="bg-slate-950 border border-slate-800 rounded-2xl p-4 text-center mb-4">
-              <div class="text-xs text-slate-400 mb-2">Ingresa tu PIN de 4 dígitos</div>
-              <div class="flex justify-center gap-3">
-                ${[0,1,2,3].map(i => `
-                  <div class="w-11 h-12 rounded-xl border ${pinBuffer[i] ? "border-orange-500 bg-orange-500/20 text-white" : "border-slate-800 bg-slate-900 text-slate-600"} flex items-center justify-center text-xl font-bold">
-                    ${pinBuffer[i] ? "●" : ""}
-                  </div>
+            <div class="py-5">
+              <div id="login-clock" class="login-clock" aria-live="off">${now.time}</div>
+              <div id="login-date" class="mt-3 text-sm sm:text-base text-white/85">${now.date}</div>
+              <p class="mt-5 max-w-md text-sm leading-6 text-white/75">Ventas, pedidos, cocina y caja de ${state.businessName}, en un solo lugar.</p>
+            </div>
+
+            <div class="hidden sm:block text-[11px] text-white/45">El Norteñito POS · Acceso del personal</div>
+          </section>
+
+          <section class="login-form-panel">
+            <div class="login-form-card">
+              <div class="mb-7">
+                <h2 class="text-2xl sm:text-[28px] font-bold tracking-tight text-slate-900">Iniciar sesión</h2>
+                <p class="mt-2 text-sm text-slate-500">Ingresa tu PIN personal para continuar</p>
+                <div class="mt-4 inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[11px] font-semibold ${state.shiftActive ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}">
+                  <span class="w-1.5 h-1.5 rounded-full ${state.shiftActive ? "bg-emerald-500" : "bg-amber-500"}"></span>
+                  ${state.shiftActive ? "Jornada laboral abierta" : "Jornada cerrada · solo Admin"}
+                </div>
+              </div>
+
+              <label class="block mb-4 text-left">
+                <span class="block text-xs font-semibold text-slate-600 mb-1">Código del local</span>
+                <input id="login-room-code" type="text" maxlength="80" value="${state.cloudConfig.roomId}" oninput="setLoginRoom(this.value)" autocapitalize="none" autocomplete="off" class="w-full px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-800" />
+              </label>
+              <div class="bg-white border border-slate-200 rounded-2xl p-4 text-center mb-4 shadow-sm">
+                <div class="text-xs text-slate-500 mb-3">${loginBusy ? "Validando acceso seguro..." : "PIN de 4 dígitos"}</div>
+                <div class="flex justify-center gap-3" role="status" aria-label="PIN ingresado">
+                  ${[0,1,2,3].map(i => `
+                    <div class="w-12 h-12 rounded-xl border ${pinBuffer[i] ? "border-orange-500 bg-orange-50 text-orange-600" : "border-slate-200 bg-slate-50 text-slate-300"} flex items-center justify-center text-xl font-bold">
+                      ${pinBuffer[i] ? "●" : ""}
+                    </div>
+                  `).join("")}
+                </div>
+                ${loginError ? `<div class="mt-3 text-xs text-red-600 font-semibold">${loginError}</div>` : ""}
+              </div>
+
+              <div class="grid grid-cols-3 gap-2.5 mb-5">
+                ${[1,2,3,4,5,6,7,8,9].map(n => `
+                  <button onclick="handlePinDigit('${n}')" class="py-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 active:scale-95 text-lg font-semibold text-slate-800 transition shadow-sm">${n}</button>
                 `).join("")}
+                <button onclick="pinBuffer=''; loginError=''; render();" class="py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-500">LIMPIAR</button>
+                <button onclick="handlePinDigit('0')" class="py-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 active:scale-95 text-lg font-semibold text-slate-800 shadow-sm">0</button>
+                <button onclick="pinBuffer=pinBuffer.slice(0,-1); render();" class="py-3 rounded-xl bg-slate-100 hover:bg-orange-50 text-sm font-bold text-orange-600">⌫</button>
               </div>
-              ${loginError ? `<div class="mt-3 text-xs text-red-400 font-semibold">${loginError}</div>` : ""}
-            </div>
 
-            <div class="grid grid-cols-3 gap-2.5 mb-5">
-              ${[1,2,3,4,5,6,7,8,9].map(n => `
-                <button onclick="handlePinDigit('${n}')" class="py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-xl font-bold text-white transition">${n}</button>
-              `).join("")}
-              <button onclick="pinBuffer=''; loginError=''; render();" class="py-3.5 rounded-2xl bg-slate-800/50 text-xs font-bold text-slate-400">LIMPIAR</button>
-              <button onclick="handlePinDigit('0')" class="py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-xl font-bold text-white">0</button>
-              <button onclick="pinBuffer=pinBuffer.slice(0,-1); render();" class="py-3.5 rounded-2xl bg-slate-800/50 text-sm font-bold text-orange-400">⌫</button>
+              <p class="border-t border-slate-200 pt-4 text-center text-xs text-slate-400">Ingresa el PIN asignado por el Administrador. No lo compartas.</p>
             </div>
-
-            <div class="border-t border-slate-800 pt-4">
-              <div class="text-[11px] text-slate-400 uppercase font-bold mb-2 text-center">Personal Registrado (Acceso Rápido)</div>
-              <div class="flex flex-wrap gap-1.5 justify-center">
-                ${state.users.map(u => `
-                  <button onclick="attemptLogin('${u.pin}')" class="px-2.5 py-1.5 rounded-lg text-xs font-medium border ${!u.active ? "border-red-900/50 bg-red-950/30 text-red-400 line-through" : "border-slate-700 bg-slate-800 hover:border-orange-500 text-slate-200"}">
-                    ${u.name} (${u.pin})
-                  </button>
-                `).join("")}
-              </div>
-            </div>
-          </div>
+          </section>
         </div>
       `;
+    }
+
+    function getTableDisplayState(table, order) {
+      const tickets = state.kitchenTickets.filter(ticket => ticket.tableId === table.id && ticket.status !== "entregado");
+      if (!order || !Array.isArray(order.items) || order.items.length === 0) {
+        if (tickets.some(ticket => ticket.status === "listo")) return { key: "listo", label: "Listo", detail: "Comanda activa · revisar en Cocina" };
+        if (tickets.length) return { key: "cocina", label: "En Cocina", detail: "Comanda activa" };
+        return { key: "libre", label: "Libre", detail: "Disponible" };
+      }
+      const hasUnsent = order.items.some(item => !item.sentToKitchen);
+      if (tickets.some(ticket => ticket.status === "listo")) return { key: "listo", label: "Listo", detail: "Revisar en Cocina" };
+      if (tickets.length) return { key: "cocina", label: hasUnsent ? "Por enviar" : "En Cocina", detail: hasUnsent ? "Comanda activa · hay artículos nuevos" : "Comanda en preparación" };
+      if (hasUnsent) return { key: "ocupada", label: "Borrador", detail: "Pedido guardado · aún no enviado" };
+      return { key: "ocupada", label: "Pedido abierto", detail: "Comanda entregada · cuenta pendiente" };
     }
 
     function renderTablesAndOrderView() {
@@ -932,19 +1805,15 @@
         cocina: "border-blue-500/60 bg-blue-500/10",
         listo: "border-emerald-500 bg-emerald-500/15 animate-pulse"
       };
-      const statusLabels = {
-        libre: "Libre",
-        ocupada: "Ocupada",
-        cocina: "En Cocina",
-        listo: "¡Listo Servir!"
-      };
-
       return `
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div class="${selectedOrder ? "lg:col-span-5" : "lg:col-span-12"} space-y-4">
             <div class="flex items-center justify-between">
-              <h2 class="text-lg font-bold text-white">Mapa de Mesas — Sabor Norteñito</h2>
-              <span class="text-xs text-slate-400">Toca una mesa para tomar pedido</span>
+              <div>
+                <h2 class="text-lg font-bold text-white">Salón y pedidos</h2>
+                <p class="text-xs text-slate-400 mt-1">El estado refleja el pedido abierto en el sistema.</p>
+              </div>
+              <span class="text-xs text-slate-400">Toca una mesa para atender</span>
             </div>
 
             <div class="grid grid-cols-2 sm:grid-cols-3 ${selectedOrder ? "lg:grid-cols-2" : "lg:grid-cols-4"} gap-3">
@@ -952,17 +1821,18 @@
                 const ord = state.activeOrders[t.id];
                 const total = ord ? ord.items.reduce((a, b) => a + b.price * b.qty, 0) : 0;
                 const isSelected = selectedTableId === t.id;
+                const display = getTableDisplayState(t, ord);
                 return `
-                  <button onclick="openTable('${t.id}')" class="p-4 rounded-2xl border-2 text-left transition ${statusStyles[t.status] || statusStyles.libre} ${isSelected ? "ring-2 ring-orange-500" : ""}">
+                  <button onclick="openTable('${t.id}')" class="pos-table-card p-4 rounded-2xl border-2 text-left transition ${statusStyles[display.key] || statusStyles.libre} ${isSelected ? "ring-2 ring-orange-500" : ""}" aria-label="${t.name}: ${display.label}">
                     <div class="flex items-center justify-between">
                       <span class="font-bold text-base text-white">${t.name}</span>
-                      <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-950/70 text-slate-200">${statusLabels[t.status] || "Libre"}</span>
+                      <span class="pos-table-badge text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-950/70 text-slate-200">${display.label}</span>
                     </div>
                     <div class="text-xs text-slate-400 mt-1">${t.zone}</div>
-                    ${ord ? `<div class="mt-2 pt-2 border-t border-slate-700/60 flex justify-between items-center">
-                      <span class="text-xs text-slate-300">${ord.items.reduce((a,b)=>a+b.qty,0)} ítems</span>
+                    ${ord && ord.items.length ? `<div class="mt-2 text-[11px] text-slate-400">Atiende: ${ord.waiterName}</div><div class="mt-2 pt-2 border-t border-slate-700/60 flex justify-between items-center">
+                      <span class="text-xs text-slate-300">${ord.items.reduce((a,b)=>a+b.qty,0)} artículos · ${display.detail}</span>
                       <span class="font-bold text-sm text-orange-400">S/ ${total.toFixed(2)}</span>
-                    </div>` : `<div class="mt-2 text-xs text-slate-500">Disponible</div>`}
+                    </div>` : `<div class="mt-2 text-xs ${display.key === "libre" ? "text-slate-500" : "text-slate-300"}">${display.detail}</div>`}
                   </button>
                 `;
               }).join("")}
@@ -976,7 +1846,11 @@
                   <h3 class="font-bold text-lg text-white">${selectedOrder.tableName}</h3>
                   <p class="text-xs text-slate-400">Atiende: ${selectedOrder.waiterName} · Inicio: ${selectedOrder.startedAt}</p>
                 </div>
-                <button onclick="selectedTableId=null; render();" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-semibold text-slate-300">Cerrar Vista</button>
+                <div class="flex flex-wrap gap-2">
+                  ${["admin", "mesero"].includes(currentUser.role) && selectedOrder.items.length ? `<button onclick="openTableMoveModal()" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white">Cambiar mesa</button>` : ""}
+                  ${(currentUser.role === "admin" || (currentUser.role === "mesero" && selectedOrder.waiterName === currentUser.name)) && selectedOrder.items.every(item => !item.sentToKitchen) && !state.kitchenTickets.some(ticket => ticket.tableId === selectedOrder.tableId && ticket.status !== "entregado") ? `<button onclick="cancelUnsentDraftOrder()" class="px-3 py-1.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-xs font-bold text-red-300">Cancelar borrador</button>` : ""}
+                  <button onclick="selectedTableId=null; render();" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-semibold text-slate-300">Cerrar Vista</button>
+                </div>
               </div>
 
               <div class="space-y-2">
@@ -1030,10 +1904,10 @@
                     <div class="text-2xl font-black text-white">S/ ${selectedOrder.items.reduce((a,b)=>a+b.price*b.qty,0).toFixed(2)}</div>
                   </div>
                   <div class="flex gap-2 w-full sm:w-auto">
-                    <button onclick="sendOrderToKitchen()" class="flex-1 sm:flex-none px-4 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 font-bold text-sm text-white">
-                      🔥 Enviar a Cocina
+                    <button onclick="sendOrderToKitchen()" ${kitchenSendBusy ? "disabled" : ""} class="flex-1 sm:flex-none px-4 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 font-bold text-sm text-white disabled:opacity-60 disabled:cursor-wait">
+                      ${kitchenSendBusy ? "Enviando…" : "Enviar a Cocina"}
                     </button>
-                    ${(currentUser.role === "admin" || currentUser.role === "caja") && selectedOrder.items.length > 0 ? `
+                    ${canChargeOrders() && selectedOrder.items.length > 0 ? `
                       <button onclick="openCheckout('${selectedOrder.tableId}')" class="flex-1 sm:flex-none px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-bold text-sm text-white">
                         💵 Cobrar Mesa
                       </button>
@@ -1109,41 +1983,59 @@
 
     function renderCashierView() {
       const openTables = Object.values(state.activeOrders);
-      const validSales = state.salesHistory.filter(s => s.status === "pagado");
-      const byMethod = (m) => validSales.filter(s => s.method === m).reduce((a, b) => a + b.total, 0);
-      const totalExp = state.cashRegister.expenses.reduce((a, b) => a + b.amount, 0);
+      const cashOpen = Boolean(state.cashRegister.isOpen);
+      const openedAtMs = Number(state.cashRegister.openedAtMs) || 0;
+      const validSales = cashOpen ? state.salesHistory.filter(s => s.status === "pagado" && Number(s.timestamp) >= openedAtMs) : [];
+      const paymentMethods = Array.from(new Set([...(state.paymentMethods || DEFAULT_STATE.paymentMethods), ...validSales.map(s => s.method).filter(Boolean)]));
+      const byMethod = (method) => validSales.filter(s => s.method === method).reduce((sum, sale) => sum + (Number(sale.total) || 0), 0);
+      const totalExp = state.cashRegister.expenses.reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0);
+      const cashSales = byMethod("Efectivo");
+      const expectedCash = (Number(state.cashRegister.openingCash) || 0) + cashSales - totalExp;
 
       return `
         <div class="space-y-6">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 class="text-xl font-bold text-white">Caja y Cobros — Sabor Norteñito</h2>
-              <p class="text-xs text-slate-400">Apertura base: S/ ${state.cashRegister.openingCash.toFixed(2)} · Gastos: S/ ${totalExp.toFixed(2)}</p>
+              <h2 class="text-xl font-bold text-white">Caja y Cobros — ${state.businessName}</h2>
+              <p class="text-xs text-slate-400">${cashOpen ? `Abierta desde ${state.cashRegister.openedAt} por ${state.cashRegister.openedBy} · Fondo: S/ ${(Number(state.cashRegister.openingCash) || 0).toFixed(2)} · Gastos: S/ ${totalExp.toFixed(2)}` : "Caja cerrada: abre una caja para habilitar cobros."}</p>
             </div>
-            <div class="flex gap-2">
-              <button onclick="addCashExpense()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-amber-400">+ Gasto Caja Chica</button>
-              <button onclick="closeCashShift()" class="px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white">Arqueo / Cerrar Caja</button>
+            ${cashOpen ? `
+              <div class="w-full flex flex-col sm:flex-row sm:items-center gap-2 sm:w-auto">
+                <select id="expense-category-input" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                  ${(state.expenseCategories || DEFAULT_STATE.expenseCategories).map(category => `<option>${category}</option>`).join("")}
+                </select>
+                <button onclick="addExpenseCategory()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-blue-300">+ Categoría</button>
+                <button onclick="addCashExpense()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-amber-400">+ Registrar gasto</button>
+                <button onclick="closeCashShift()" class="px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white">Arqueo / Cerrar Caja</button>
+              </div>
+            ` : `
+              <button onclick="openCashRegister()" class="w-full sm:w-auto px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-black text-white">Abrir / Iniciar Caja</button>
+            `}
+          </div>
+
+          <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
+            ${paymentMethods.map(method => `
+              <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+                <div class="text-xs font-bold text-slate-400 uppercase">${method}</div>
+                <div class="text-2xl font-black text-white mt-1">S/ ${byMethod(method).toFixed(2)}</div>
+              </div>
+            `).join("")}
+            <div class="bg-amber-950/30 border border-amber-700/40 rounded-2xl p-4">
+              <div class="text-xs font-bold text-amber-300">EFECTIVO ESPERADO EN CAJA</div>
+              <div class="text-2xl font-black text-white mt-1">S/ ${cashOpen ? expectedCash.toFixed(2) : "0.00"}</div>
             </div>
           </div>
 
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div class="bg-purple-950/40 border border-purple-700/40 rounded-2xl p-4">
-              <div class="text-xs font-bold text-purple-300">YAPE</div>
-              <div class="text-2xl font-black text-white mt-1">S/ ${byMethod("Yape").toFixed(2)}</div>
+          ${cashOpen ? `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+              <h3 class="font-bold text-base text-white mb-3">Gastos de esta caja (${state.cashRegister.expenses.length})</h3>
+              ${state.cashRegister.expenses.length ? `<div class="space-y-2">${state.cashRegister.expenses.map(expense => `
+                <div class="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs">
+                  <div><strong class="text-amber-300">${expense.category || "Otros"}</strong> · ${expense.desc}<div class="text-slate-500">${expense.time || ""} · ${expense.user || ""}</div></div>
+                  <strong class="text-red-300 shrink-0">− S/ ${(Number(expense.amount) || 0).toFixed(2)}</strong>
+                </div>`).join("")}</div>` : `<div class="text-sm text-slate-500">Todavía no hay gastos en esta apertura.</div>`}
             </div>
-            <div class="bg-cyan-950/40 border border-cyan-700/40 rounded-2xl p-4">
-              <div class="text-xs font-bold text-cyan-300">PLIN</div>
-              <div class="text-2xl font-black text-white mt-1">S/ ${byMethod("Plin").toFixed(2)}</div>
-            </div>
-            <div class="bg-emerald-950/40 border border-emerald-700/40 rounded-2xl p-4">
-              <div class="text-xs font-bold text-emerald-300">EFECTIVO</div>
-              <div class="text-2xl font-black text-white mt-1">S/ ${byMethod("Efectivo").toFixed(2)}</div>
-            </div>
-            <div class="bg-blue-950/40 border border-blue-700/40 rounded-2xl p-4">
-              <div class="text-xs font-bold text-blue-300">TARJETA</div>
-              <div class="text-2xl font-black text-white mt-1">S/ ${byMethod("Tarjeta").toFixed(2)}</div>
-            </div>
-          </div>
+          ` : ""}
 
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
             <h3 class="font-bold text-base text-white mb-3">Cuentas Abiertas por Cobrar (${openTables.length})</h3>
@@ -1158,12 +2050,21 @@
                         <div class="text-xs text-slate-400">Mesero: ${o.waiterName} · ${o.items.length} ítems</div>
                         <div class="text-lg font-black text-orange-400 mt-1">S/ ${tot.toFixed(2)}</div>
                       </div>
-                      <button onclick="openCheckout('${o.tableId}')" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-bold text-xs text-white">Cobrar</button>
+                      <button ${cashOpen ? `onclick="openCheckout('${o.tableId}')"` : "disabled"} class="px-4 py-2.5 rounded-xl ${cashOpen ? "bg-emerald-600 hover:bg-emerald-500" : "bg-slate-700 opacity-60"} font-bold text-xs text-white">${cashOpen ? "Cobrar" : "Caja cerrada"}</button>
                     </div>
                   `;
                 }).join("")}
               </div>
             `}
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <h3 class="font-bold text-base text-white mb-3">Reportes de cierres anteriores (${state.cashClosures.length})</h3>
+            ${state.cashClosures.length ? `<div class="space-y-2">${state.cashClosures.slice(0, 15).map(closure => `
+              <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs">
+                <div><strong class="text-white">${closure.id}</strong> · ${closure.date || ""}<div class="text-slate-400">${closure.receiptCount || 0} ventas · Total S/ ${(Number(closure.totalSales) || 0).toFixed(2)} · Efectivo contado S/ ${(Number(closure.countedCash) || 0).toFixed(2)}</div></div>
+                <button onclick="printCashClosureReport('${closure.id}')" class="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold">Imprimir reporte</button>
+              </div>`).join("")}</div>` : `<div class="text-sm text-slate-500">Los cierres aparecerán aquí con su reporte detallado.</div>`}
           </div>
         </div>
       `;
@@ -1192,7 +2093,7 @@
             <div>
               <label class="text-xs font-bold text-slate-400 uppercase block mb-2">Método de Pago</label>
               <div class="grid grid-cols-2 gap-2">
-                ${["Yape", "Plin", "Efectivo", "Tarjeta"].map(m => `
+                ${(state.paymentMethods || DEFAULT_STATE.paymentMethods).map(m => `
                   <button onclick="checkoutModal.method='${m}'; render();" class="py-2.5 rounded-xl font-bold text-sm border ${checkoutModal.method === m ? "bg-orange-600 border-orange-500 text-white" : "bg-slate-950 border-slate-800 text-slate-300"}">${m}</button>
                 `).join("")}
               </div>
@@ -1202,6 +2103,13 @@
               <div class="bg-purple-950/30 border border-purple-700/40 p-3 rounded-xl space-y-2">
                 <div class="text-xs text-purple-200">Número ${checkoutModal.method}: <strong>${checkoutModal.method === "Yape" ? state.yapeNumber : state.plinNumber}</strong></div>
                 <input type="text" value="${checkoutModal.opCode}" oninput="checkoutModal.opCode=this.value" placeholder="N° de operación o nombre (opcional)" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm text-white" />
+              </div>
+            ` : ""}
+
+            ${(checkoutModal.method === "Transferencia" || checkoutModal.method === "Otros" || checkoutModal.method === "Tarjeta") ? `
+              <div class="bg-slate-950 border border-slate-800 p-3 rounded-xl space-y-2">
+                <label class="text-xs text-slate-300">${checkoutModal.method === "Otros" ? "Especifica el medio de pago (obligatorio)" : "Referencia u observación (opcional)"}</label>
+                <input type="text" value="${checkoutModal.methodDetail || ""}" oninput="checkoutModal.methodDetail=this.value" placeholder="${checkoutModal.method === "Otros" ? "Ej. depósito, QR, billetera digital" : "N.º de operación o nota"}" class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white" />
               </div>
             ` : ""}
 
@@ -1226,15 +2134,46 @@
       `;
     }
 
+    function renderTableMoveModal() {
+      const order = tableMoveModal && state.activeOrders[tableMoveModal.fromTableId];
+      if (!order) return "";
+      const available = state.tables.filter(table => table.id !== order.tableId && isTableAvailable(table));
+      return `
+        <div class="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+          <div class="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-md p-5 space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div><h3 class="font-bold text-lg text-white">Cambiar mesa</h3><p class="text-xs text-slate-400">Pedido actual: ${order.tableName}</p></div>
+              <button onclick="tableMoveModal=null; render();" class="text-slate-400 hover:text-white text-xl">×</button>
+            </div>
+            <p class="text-sm text-slate-300">El consumo y las comandas activas pasarán a la mesa elegida. El cambio quedará registrado.</p>
+            ${available.length ? `<div class="grid grid-cols-2 gap-2 max-h-72 overflow-y-auto">${available.map(table => `
+              <button onclick="moveOrderToTable('${table.id}')" class="p-3 rounded-xl bg-slate-950 border border-slate-700 hover:border-blue-500 text-left">
+                <strong class="block text-sm text-white">${table.name}</strong><span class="text-xs text-slate-400">${table.zone}</span>
+              </button>`).join("")}</div>` : `<div class="text-sm text-amber-300 bg-amber-950/30 rounded-xl p-3">No hay otra mesa libre en este momento.</div>`}
+          </div>
+        </div>
+      `;
+    }
+
     function renderHistoryView() {
       return `
         <div class="space-y-6">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 class="text-xl font-bold text-white">Historial Activo — Sabor Norteñito</h2>
+              <h2 class="text-xl font-bold text-white">Historial Activo — El Norteñito</h2>
               <p class="text-xs text-slate-400">Registro en vivo de boletas, comandas de cocina, cierres y auditoría de personal</p>
             </div>
             <button onclick="exportSalesCSV()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white">📊 Exportar Ventas CSV</button>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <h3 class="font-bold text-base text-white mb-3">Cambios de mesa (${(state.tableTransfers || []).length})</h3>
+            ${(state.tableTransfers || []).length ? `<div class="space-y-2 max-h-72 overflow-y-auto">${state.tableTransfers.map(transfer => `
+              <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs">
+                <div class="flex flex-wrap items-center justify-between gap-2"><strong class="text-white">${transfer.fromTableName} → ${transfer.toTableName}</strong><span class="text-slate-400">${transfer.time}</span></div>
+                <div class="mt-1 text-slate-300">Mesero: ${transfer.waiterName} · Ejecutó: ${transfer.movedBy} · ${transfer.itemCount} productos trasladados · S/ ${(Number(transfer.total) || 0).toFixed(2)}</div>
+                <div class="mt-1 text-slate-500">${(transfer.items || []).map(item => `${item.qty} × ${item.name}`).join(" · ")}</div>
+              </div>`).join("")}</div>` : `<div class="text-sm text-slate-500">Los traslados aparecerán aquí con mesa de origen, destino y consumo.</div>`}
           </div>
 
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
@@ -1296,7 +2235,7 @@
           <div class="p-5 rounded-2xl border-2 ${state.shiftActive ? "bg-emerald-950/20 border-emerald-600/50" : "bg-red-950/30 border-red-600"} flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div>
               <div class="flex items-center gap-2">
-                <span class="text-lg font-black text-white">Control de Jornada Laboral — Sabor Norteñito</span>
+                <span class="text-lg font-black text-white">Control de Jornada Laboral — El Norteñito</span>
                 <span class="px-2.5 py-0.5 rounded-full text-xs font-bold ${state.shiftActive ? "bg-emerald-500 text-slate-950" : "bg-red-600 text-white"}">
                   ${state.shiftActive ? "TURNO ABIERTO" : "ACCESO CORTADO"}
                 </span>
@@ -1333,36 +2272,60 @@
           </div>
 
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 class="font-bold text-base text-white">Sincronización en la Nube entre Celulares y PC</h3>
-                <p class="text-xs text-slate-400">Conecta tu proyecto gratuito de Supabase para que lo que anota una mesera en su celular caiga al instante en cocina y caja</p>
-              </div>
-              <span class="text-xs px-2.5 py-1 rounded-full font-bold ${state.cloudConfig.enabled ? "bg-emerald-500/20 text-emerald-400" : "bg-slate-800 text-slate-400"}">
-                ${state.cloudConfig.enabled ? "Nube Activa" : "Modo Local"}
-              </span>
+            <div>
+              <h3 class="font-bold text-base text-white">Nombre y logo del negocio</h3>
+              <p class="text-xs text-slate-400">El cambio se sincroniza con los demás dispositivos. La foto se reduce antes de guardarla.</p>
             </div>
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-              <input id="sb-url-input" type="text" value="${state.cloudConfig.url}" placeholder="Supabase Project URL (https://xxx.supabase.co)" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white" />
-              <input id="sb-key-input" type="password" value="${state.cloudConfig.anonKey}" placeholder="Supabase Anon Public Key" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white" />
-              <input id="sb-room-input" type="text" value="${state.cloudConfig.roomId}" placeholder="Código de local (ej. sabor-nortenito-principal)" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white" />
+            <div class="flex flex-wrap items-center gap-3">
+              ${renderBrandMark("w-16 h-16 text-xl shrink-0")}
+              <input id="business-name-input" type="text" maxlength="60" value="${state.businessName}" class="flex-1 min-w-[190px] px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white" placeholder="Nombre del negocio" />
+              <button onclick="saveBusinessBrand()" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white">Guardar nombre</button>
             </div>
-            <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
-                <input id="sb-enabled-input" type="checkbox" ${state.cloudConfig.enabled ? "checked" : ""} class="rounded accent-orange-500" />
-                <span>Activar sincronización en tiempo real entre todos los dispositivos</span>
+            <div class="flex flex-wrap items-center gap-2">
+              <label class="cursor-pointer px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white">
+                Elegir foto del logo
+                <input type="file" accept="image/*" class="hidden" onchange="handleLogoUpload(this)" />
               </label>
-              <button onclick="saveCloudConfigFromUI()" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white">Guardar y Sincronizar</button>
+              ${state.logoDataUrl ? `<button onclick="clearBusinessLogo()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200">Quitar foto</button>` : ""}
+            </div>
+            <div class="border-t border-slate-800 pt-3 flex flex-wrap items-center gap-3">
+              <div class="w-28 h-16 rounded-xl border border-slate-700 bg-slate-950 bg-cover bg-center flex items-center justify-center text-[10px] text-slate-400" style='${state.loginBackgroundDataUrl && /^data:image\/(jpeg|png|webp);base64,/.test(state.loginBackgroundDataUrl) ? `background-image:linear-gradient(rgba(10,15,30,.25),rgba(10,15,30,.55)),url("${state.loginBackgroundDataUrl}")` : "background-image:linear-gradient(145deg,#65352f,#0b1120)"}'>Vista previa</div>
+              <div class="flex-1 min-w-[180px]"><div class="text-sm font-semibold text-white">Foto de fondo del ingreso</div><div class="text-xs text-slate-400">Se muestra detrás de la hora y se sincroniza con los dispositivos.</div></div>
+              <label class="cursor-pointer px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-100">${state.loginBackgroundDataUrl ? "Cambiar fondo" : "Elegir fondo"}<input type="file" accept="image/*" class="hidden" onchange="handleLoginBackgroundUpload(this)" /></label>
+              ${state.loginBackgroundDataUrl ? `<button onclick="clearLoginBackground()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-300">Quitar</button>` : ""}
             </div>
           </div>
 
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 class="font-bold text-base text-white">Nube protegida y salas del restaurante</h3>
+                <p class="text-xs text-slate-400 mt-1">Los PIN se validan en Supabase y se guardan con hash. La sala actual comparte pedidos entre los equipos que usan el mismo código.</p>
+              </div>
+              <span class="text-xs px-2.5 py-1 rounded-full font-bold ${cloudConnected ? "bg-emerald-500/20 text-emerald-400" : "bg-amber-500/20 text-amber-300"}">
+                ${cloudConnected ? "Conectada" : "Reconectando"}
+              </span>
+            </div>
+            <div class="rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs text-slate-300">
+              Sala actual: <strong class="text-white">${state.cloudConfig.roomId}</strong>
+              <span class="block text-slate-500 mt-1">Última actualización: ${state.cloudConfig.lastSync || "sesión activa"}</span>
+            </div>
+            <div class="border-t border-slate-800 pt-3 space-y-2">
+              <div class="text-sm font-semibold text-white">Preparar el local sin mezclar las pruebas de casa</div>
+              <p class="text-xs text-slate-400">Esto copia carta, personal, logo y configuración. No copia ventas, comandas ni caja de prueba. Después escribe el código nuevo en cada equipo del restaurante.</p>
+              <div class="flex flex-wrap gap-2">
+                <input id="new-room-id-input" type="text" maxlength="80" value="elnortenito-local" placeholder="ej. elnortenito-local" class="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white" />
+                <button onclick="cloneProductionRoom()" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white">Crear sala limpia del local</button>
+              </div>
+            </div>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
             <div class="flex items-center justify-between">
               <div>
                 <h3 class="font-bold text-base text-white">Control de Trabajadores y Accesos</h3>
-                <p class="text-xs text-slate-400">Si una trabajadora renuncia, usa "Eliminar" para revocar su acceso definitivamente</p>
+                <p class="text-xs text-slate-400">Crea meseros y demás personal con su PIN propio; puedes cambiarlo, pausar la cuenta o eliminar el acceso.</p>
               </div>
-              <button onclick="addStaffMember()" class="px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white">+ Nuevo Trabajador</button>
+              <button onclick="addStaffMember()" class="px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white">+ Nuevo mesero / personal</button>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -1373,18 +2336,19 @@
                       <span>${u.name}</span>
                       <span class="text-[10px] px-2 py-0.5 rounded bg-slate-800 uppercase text-orange-400">${u.role}</span>
                     </div>
-                    <div class="text-xs text-slate-400 mt-0.5">PIN: <strong>${u.pin}</strong> · Estado: <span class="${u.active ? "text-emerald-400" : "text-red-400"}">${u.active ? "Activo" : "Suspendido"}</span></div>
+                    <div class="text-xs text-slate-400 mt-0.5">PIN individual · Estado: <span class="${u.active ? "text-emerald-400" : "text-red-400"}">${u.active ? "Activo" : "Suspendido"}</span></div>
                   </div>
-                  ${u.id !== currentUser.id ? `
-                    <div class="flex gap-1.5 shrink-0">
+                  <div class="flex flex-wrap justify-end gap-1.5 shrink-0">
+                    <button onclick="changeStaffPin('${u.id}')" class="px-2.5 py-1.5 rounded-lg bg-blue-600/20 text-blue-300 text-xs font-semibold">Cambiar PIN</button>
+                    ${u.id !== currentUser.id ? `
                       <button onclick="toggleStaffActive('${u.id}')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold ${u.active ? "bg-amber-500/20 text-amber-300" : "bg-emerald-500/20 text-emerald-300"}">
                         ${u.active ? "Pausar" : "Activar"}
                       </button>
                       <button onclick="deleteStaffMember('${u.id}')" class="px-2.5 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white text-xs font-bold transition">
                         Eliminar
                       </button>
-                    </div>
-                  ` : `<span class="text-[11px] text-slate-500">Tu cuenta</span>`}
+                    ` : `<span class="text-[11px] text-slate-500 self-center">Tu cuenta</span>`}
+                  </div>
                 </div>
               `).join("")}
             </div>
@@ -1433,10 +2397,16 @@
       `;
     }
 
-    if (state.cloudConfig && state.cloudConfig.enabled) {
-      connectSupabaseRealtime();
-    }
+    window.setInterval(() => {
+      if (!currentUser) updateLoginClock();
+    }, 1000);
+    window.addEventListener("online", () => {
+      if (!currentUser) restoreSecureSession();
+      else pollSecureState();
+    });
+    window.setInterval(pollSecureState, 2500);
     render();
+    restoreSecureSession();
   </script>
 </body>
 </html>
