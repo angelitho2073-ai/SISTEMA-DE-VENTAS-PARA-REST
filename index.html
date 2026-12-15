@@ -35,15 +35,16 @@
       .login-form-panel { align-items: flex-start; padding: 28px 20px 38px; }
     }
     @media print {
-      body * { visibility: hidden; }
-      #print-ticket-area, #print-ticket-area * { visibility: visible; }
+      html, body { background: #fff !important; margin: 0 !important; padding: 0 !important; min-height: 0 !important; }
+      body > *:not(#print-ticket-area) { display: none !important; }
       #print-ticket-area {
-        position: fixed; left: 0; top: 0; width: 80mm; padding: 4mm;
-        background: #fff; color: #000; font-family: monospace; font-size: 12px;
+        display: block !important; position: static; width: 72mm; margin: 0 auto; padding: 2mm 0 4mm;
+        background: #fff; color: #000; font-family: "Courier New", monospace; font-size: 12px; line-height: 1.35;
       }
+      #print-ticket-area * { color: #000 !important; }
       #print-ticket-area.report-print {
-        position: fixed; left: 0; top: 0; width: 190mm; max-width: 190mm; padding: 0;
-        background: #fff; color: #000; font-family: Arial, sans-serif; font-size: 10px;
+        width: 190mm; max-width: 190mm; padding: 0;
+        font-family: Arial, sans-serif; font-size: 10px;
       }
       #print-ticket-area.report-print h2 { font-size: 13px; margin: 12px 0 4px; }
       #print-ticket-area.report-print table th,
@@ -395,6 +396,20 @@
       const area = document.getElementById("print-ticket-area");
       area.className = mode === "report" ? "report-print" : "";
       area.innerHTML = html;
+      // Tamaño de hoja: ticket de 80 mm con el largo justo del contenido (una sola hoja), reporte en A4
+      let pageCss = "@page { size: A4; margin: 10mm; }";
+      if (mode !== "report") {
+        const probe = area.cloneNode(true);
+        probe.id = "";
+        probe.style.cssText = "display:block;position:absolute;left:-10000px;top:0;width:72mm;padding:2mm 0 4mm;font-family:'Courier New',monospace;font-size:12px;line-height:1.35;visibility:hidden";
+        document.body.appendChild(probe);
+        const heightMm = Math.ceil(probe.getBoundingClientRect().height * 25.4 / 96) + 8;
+        probe.remove();
+        pageCss = `@page { size: 80mm ${Math.max(60, heightMm)}mm; margin: 0; }`;
+      }
+      let pageStyle = document.getElementById("print-page-style");
+      if (!pageStyle) { pageStyle = document.createElement("style"); pageStyle.id = "print-page-style"; document.head.appendChild(pageStyle); }
+      pageStyle.textContent = "@media print { " + pageCss + " }";
       const cleanup = () => { area.innerHTML = ""; area.className = ""; window.removeEventListener("afterprint", cleanup); };
       window.addEventListener("afterprint", cleanup);
       try {
