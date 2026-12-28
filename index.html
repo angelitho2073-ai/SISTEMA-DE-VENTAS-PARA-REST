@@ -635,7 +635,7 @@
     async function callSecureApi(action, payload = {}, session = posSession, roomId = state.cloudConfig.roomId) {
       if (action !== "save" || !payload.state || !payload.baseState) return requestSecureApi(action, payload, session, roomId);
       if (!session || session !== posSession || roomId !== state.cloudConfig.roomId || pendingSaves < 1) {
-        return requestSecureApi(action, withoutSameImages(payload), session, roomId);
+        return requestSave(payload, session, roomId);
       }
       if (savesCovered && savesCovered.session === session && savesCovered.left > 0) {
         savesCovered.left -= 1;
@@ -652,13 +652,26 @@
         const latest = JSON.parse(JSON.stringify(state));
         if (canSendTogether(base, next, latest)) { next = latest; covered = pendingSaves - 1; }
       }
-      const data = await requestSecureApi(action, withoutSameImages({ ...payload, state: next, baseState: base }), session, roomId);
+      const data = await requestSave({ ...payload, state: next, baseState: base }, session, roomId);
       // Con más guardados en la fila, la pantalla sigue partiendo de lo que se acaba de enviar
       if (pendingSaves > 1 && session === posSession) {
         sentBefore = { session, state: next };
         if (covered) savesCovered = { session, left: covered, data };
       }
       return data;
+    }
+
+    // Si otro equipo guardó en ese mismo instante, la nube no guardó nada: se repite y ella une los dos cambios
+    async function requestSave(payload, session, roomId) {
+      const light = withoutSameImages(payload);
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await requestSecureApi("save", light, session, roomId);
+        } catch (error) {
+          if (error.status !== 409 || attempt >= 4 || !/^Otro dispositivo guardó primero/.test(error.message)) throw error;
+          await new Promise(resolve => window.setTimeout(resolve, 100 + Math.random() * 300 * attempt));
+        }
+      }
     }
 
     async function requestSecureApi(action, payload, session, roomId) {
@@ -940,16 +953,21 @@
           if (message.event === "phx_reply" && message.ref === "join") {
             if (message.payload && message.payload.status === "ok") { mine.joined = true; pingFailures = 0; pollSoon(); }
             else socket.close();
-          } else if (message.event === "broadcast" && message.topic === mine.topic) pollSoon();
+          } else if (message.event === "broadcast" && message.topic === mine.topic) {
+            const note = message.payload || {};
+            if (note.event === "imprimir") receiveEarlyPrint(note.payload);
+            else if (note.event === "impreso") receiveEarlyReceipt(note.payload);
+            else pollSoon();
+          }
           else if (message.event === "phx_error" || message.event === "phx_close") socket.close();
         };
         socket.onclose = () => { if (ping === mine) ping = null; };
       } catch (error) { ping = null; }
     }
 
-    function announceChange(roomId) {
+    function announceChange(roomId, event = "cambio", payload = {}) {
       if (!pingReady() || ping.room !== roomId) return;
-      try { ping.socket.send(JSON.stringify({ topic: ping.topic, event: "broadcast", ref: null, payload: { type: "broadcast", event: "cambio", payload: {} } })); } catch (error) {}
+      try { ping.socket.send(JSON.stringify({ topic: ping.topic, event: "broadcast", ref: null, payload: { type: "broadcast", event, payload } })); } catch (error) {}
     }
 
     // Junta los avisos seguidos en una consulta y espera si este equipo está guardando
@@ -1608,8 +1626,10 @@
       const request = { id: log.id, label, at: Date.now(), status: "wait" };
       remotePrints[key] = request;
       refreshPrintButtons();
+      announceChange(state.cloudConfig.roomId, "imprimir", { id: log.id, kind, targetId, check: printCheck(kind, targetId) });
       let confirmed = false;
       try { confirmed = await saveState(); } catch (error) {}
+      if (request.status === "done") return;
       request.at = Date.now();
       if (!confirmed) finishRemotePrint(request, "fail", `No se envió ${label}. Revisa tu internet y vuelve a tocar imprimir.`);
     }
@@ -1665,14 +1685,16 @@
     function sendPrintReceipts() {
       const confirmed = (lastSyncedState && lastSyncedState.printReceipts) || {};
       Object.keys(receiptsToSend).forEach(id => { if (confirmed[id]) delete receiptsToSend[id]; });
-      if (!Object.keys(receiptsToSend).length || !isAdmin()) return;
-      const all = Object.entries({ ...(state.printReceipts || {}), ...receiptsToSend });
+      const ready = Object.fromEntries(Object.entries(receiptsToSend).filter(([id]) => !receiptCanWait(id)));
+      if (!Object.keys(ready).length || !isAdmin()) return;
+      const all = Object.entries({ ...(state.printReceipts || {}), ...ready });
       state.printReceipts = Object.fromEntries(all.sort((a, b) => a[1].at - b[1].at).slice(-60));
       saveState();
     }
 
     function reportPrinted(id, ok) {
       receiptsToSend[id] = { ok, at: Date.now() };
+      if (ok) announceChange(state.cloudConfig.roomId, "impreso", { id });
       sendPrintReceipts();
     }
 
@@ -1690,6 +1712,67 @@
       const done = getDonePrintRequests();
       return (state.auditLogs || []).filter(log => log && log.id && log.print && !done.has(log.id)
         && Math.abs(Date.now() - Number(log.print.at)) < PRINT_REQUEST_MAX_AGE_MS).reverse();
+    }
+
+    // ===== Impresión directa =====
+    // El celular también avisa por el canal instantáneo, que solo lleva códigos (ni platos ni montos). La laptop
+    // imprime con sus propios datos apenas los tiene, sin esperar que el pedido de impresión se guarde en la nube.
+    // Si ese aviso se pierde, el registro de la bitácora lo imprime igual; nunca sale dos veces por los dos caminos.
+    const EARLY_PRINT_WAIT_MS = 30000;
+    const earlyPrints = new Map();      // laptop: pedidos directos esperando sus datos
+    const earlyPrinted = new Map();     // laptop: ya impresos así (código del pedido -> hora)
+    const earlyTargets = new Set();     // laptop: cada papel sale una sola vez por este camino
+
+    // Una precuenta puede cambiar: solo sale directo si la laptop ya tiene los mismos platos que el celular
+    function printCheck(kind, targetId) {
+      if (kind !== "precuenta") return "";
+      const order = state.activeOrders[targetId];
+      const text = ((order && order.items) || []).map(item => `${item.uid}x${item.qty}`).join();
+      let hash = 0;
+      for (const char of text) hash = (hash * 31 + char.charCodeAt(0)) | 0;
+      return `${hash}`;
+    }
+
+    function isRecentTarget({ kind, targetId }) {
+      if (kind === "precuenta") return true;
+      const list = kind === "ticket" ? state.salesHistory : kind === "comanda" ? state.kitchenTickets : [];
+      const target = (list || []).find(item => item.id === targetId);
+      return Boolean(target && Math.abs(Date.now() - Number(target.timestamp)) < PRINT_REQUEST_MAX_AGE_MS);
+    }
+
+    function receiveEarlyPrint(note) {
+      if (!isAdmin() || !getPrintPrefs().printStation || !note || earlyPrints.size >= 20) return;
+      if (![note.id, note.kind, note.targetId].every(value => typeof value === "string" && value && value.length < 80)) return;
+      earlyPrints.set(note.id, { kind: note.kind, targetId: note.targetId, check: String(note.check || ""), at: Date.now() });
+      printEarlyRequests();
+    }
+
+    function printEarlyRequests() {
+      if (!isAdmin() || !getPrintPrefs().printStation) return;
+      const done = getDonePrintRequests();
+      earlyPrints.forEach((request, id) => {
+        const target = `${request.kind}:${request.targetId}:${request.check}`;
+        if (done.has(id) || earlyTargets.has(target) || Date.now() - request.at > EARLY_PRINT_WAIT_MS) { earlyPrints.delete(id); return; }
+        if (!isRecentTarget(request) || printCheck(request.kind, request.targetId) !== request.check) return;
+        const html = buildRequestedHtml(request);
+        if (!html) return;
+        earlyPrints.delete(id);
+        earlyTargets.add(target);
+        markPrintRequestsDone([id]);
+        earlyPrinted.set(id, Date.now());
+        queuePrint(html, () => reportPrinted(id, true));
+      });
+    }
+
+    function receiveEarlyReceipt(note) {
+      const request = Object.values(remotePrints).find(item => note && item.id === note.id);
+      if (request && request.status !== "done") finishRemotePrint(request, "done", `Listo: se imprimió ${request.label}.`);
+    }
+
+    // El recibo se guarda después de que llegó el pedido del celular, para no chocar con ese guardado
+    function receiptCanWait(id) {
+      const at = earlyPrinted.get(id);
+      return Boolean(at && Date.now() - at < EARLY_PRINT_WAIT_MS && !(state.auditLogs || []).some(log => log.id === id));
     }
 
     function buildRequestedHtml({ kind, targetId }) {
@@ -1803,7 +1886,7 @@
 
     function runAutoPrint() {
       try { autoPrintNewComandas(); } catch (printError) {}
-      try { sendPrintReceipts(); printRequestedByPhones(); } catch (printError) {}
+      try { sendPrintReceipts(); printEarlyRequests(); printRequestedByPhones(); } catch (printError) {}
       try { checkPrintReceipts(); } catch (printError) {}
       autoArchive();
     }
