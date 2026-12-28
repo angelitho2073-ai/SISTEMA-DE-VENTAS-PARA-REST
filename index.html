@@ -770,8 +770,10 @@
           verifyCurrentUserAccess();
           persistLocalState();
           render();
-          try { autoPrintNewComandas(); } catch (printError) {}
+          lastActivityAt = Date.now();
         }
+        // También cuando no hubo cambios: un guardado propio puede haber traído comandas de otro equipo
+        runAutoPrint();
       } catch (error) {
         if (error.status === 401) {
           discardQueuedSaves = true;
@@ -782,6 +784,50 @@
         }
       } finally {
         cloudPollBusy = false;
+      }
+    }
+
+    // ===== Ritmo de consultas a la nube =====
+    // En uso: cada 5 s. Tras una hora sin movimiento: cada 20 s. Con la pantalla apagada o en otra app no se
+    // consulta, salvo en el equipo que imprime. Así se cuida el límite mensual de consultas de Supabase.
+    const POLL_ACTIVE_MS = 5000;
+    const POLL_QUIET_MS = 20000;
+    const POLL_QUIET_AFTER_MS = 60 * 60 * 1000;
+    let lastPollAt = 0;
+    let lastActivityAt = Date.now();
+
+    function isPrintingDevice() {
+      const prefs = getPrintPrefs();
+      return Boolean((prefs.autoComanda && canManageKitchen()) || (prefs.printStation && isAdmin()));
+    }
+
+    function pollDelayMs() {
+      if (document.hidden && !isPrintingDevice()) return Infinity;
+      return Date.now() - lastActivityAt > POLL_QUIET_AFTER_MS ? POLL_QUIET_MS : POLL_ACTIVE_MS;
+    }
+
+    function pollTick() {
+      if (!currentUser || Date.now() - lastPollAt < pollDelayMs()) return;
+      lastPollAt = Date.now();
+      pollSecureState();
+    }
+
+    function startPolling() {
+      ["pointerdown", "keydown"].forEach(name => window.addEventListener(name, () => { lastActivityAt = Date.now(); }, true));
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) return;
+        lastActivityAt = Date.now();
+        lastPollAt = 0;
+        pollTick();
+      });
+      // El reloj va en un Worker porque Chrome frena los temporizadores de las ventanas minimizadas
+      try {
+        const source = new Blob(["setInterval(() => postMessage(0), 1000);"], { type: "text/javascript" });
+        const worker = new Worker(URL.createObjectURL(source));
+        worker.onmessage = pollTick;
+        worker.onerror = () => { worker.terminate(); window.setInterval(pollTick, 1000); };
+      } catch (error) {
+        window.setInterval(pollTick, 1000);
       }
     }
 
@@ -1312,8 +1358,9 @@
     const PRINT_PREFS_KEY = "nortenito_print_prefs_v1";
     const PRINTED_KDS_KEY = "nortenito_printed_kds_v1";
     function getPrintPrefs() {
-      try { return { autoComanda: false, autoTicket: false, ...(JSON.parse(localStorage.getItem(PRINT_PREFS_KEY) || "{}")) }; }
-      catch (e) { return { autoComanda: false, autoTicket: false }; }
+      const defaults = { autoComanda: false, autoTicket: false, printStation: false };
+      try { return { ...defaults, ...(JSON.parse(localStorage.getItem(PRINT_PREFS_KEY) || "{}")) }; }
+      catch (e) { return defaults; }
     }
     function getPrintedKds() {
       try { return new Set(JSON.parse(localStorage.getItem(PRINTED_KDS_KEY) || "[]")); } catch (e) { return new Set(); }
@@ -1333,10 +1380,99 @@
         // Las comandas que ya están en pantalla no se imprimen de golpe; solo las nuevas
         markKdsPrinted((state.kitchenTickets || []).map(t => t.id));
       }
+      // Lo que se pidió antes de activar la opción no se imprime de golpe
+      if (key === "printStation" && prefs.printStation) markPrintRequestsDone(pendingPrintRequests().map(log => log.id));
+      const messages = {
+        autoComanda: "Este equipo imprimirá cada comanda nueva que llegue a cocina.",
+        autoTicket: "Este equipo imprimirá el ticket al confirmar cada cobro.",
+        printStation: "Este equipo imprimirá lo que pidan los celulares."
+      };
       showToast(prefs[key]
-        ? (key === "autoComanda" ? "Este equipo imprimirá cada comanda nueva que llegue a cocina." : "Este equipo imprimirá el ticket al confirmar cada cobro.")
+        ? messages[key]
         : "Impresión automática desactivada en este equipo.", prefs[key] ? "success" : "info");
       render();
+    }
+
+    // ===== Impresión a distancia: el celular pide y la laptop con la ticketera imprime =====
+    // El pedido viaja como un registro de la bitácora, que cada rol puede escribir a su propio nombre.
+    // Solo el Administrador recibe la bitácora completa: la laptop que imprime debe entrar como Admin.
+    const PRINT_REQUESTS_KEY = "nortenito_print_requests_v1";
+    const PRINT_REQUEST_MAX_AGE_MS = 30 * 60 * 1000;
+    let lastPrintRequest = { key: "", at: 0 };
+
+    function printsOnLaptop() {
+      return !getPrintPrefs().printStation && window.matchMedia("(pointer: coarse)").matches;
+    }
+
+    async function requestRemotePrint(kind, targetId, label) {
+      const key = kind + ":" + targetId;
+      if (lastPrintRequest.key === key && Date.now() - lastPrintRequest.at < 5000) {
+        showToast("Ya se pidió esa impresión. Espera unos segundos.");
+        return;
+      }
+      lastPrintRequest = { key, at: Date.now() };
+      addLog(`Pidió imprimir ${label}`);
+      state.auditLogs[0].print = { kind, targetId, at: Date.now() };
+      let confirmed = false;
+      try { confirmed = await saveState(); } catch (error) {}
+      if (confirmed) showToast(`Enviado a la ticketera: ${label}.`, "success");
+      else lastPrintRequest = { key: "", at: 0 };
+    }
+
+    function getDonePrintRequests() {
+      try { return new Set(JSON.parse(localStorage.getItem(PRINT_REQUESTS_KEY) || "[]")); } catch (e) { return new Set(); }
+    }
+
+    function markPrintRequestsDone(ids) {
+      const done = getDonePrintRequests();
+      ids.forEach(id => done.add(id));
+      try { localStorage.setItem(PRINT_REQUESTS_KEY, JSON.stringify(Array.from(done).slice(-500))); } catch (e) {}
+    }
+
+    function pendingPrintRequests() {
+      const done = getDonePrintRequests();
+      return (state.auditLogs || []).filter(log => log && log.id && log.print && !done.has(log.id)
+        && Math.abs(Date.now() - Number(log.print.at)) < PRINT_REQUEST_MAX_AGE_MS).reverse();
+    }
+
+    function buildRequestedHtml({ kind, targetId }) {
+      if (kind === "comanda") {
+        const ticket = (state.kitchenTickets || []).find(t => t.id === targetId);
+        return ticket ? buildKitchenTicketHtml(ticket) : "";
+      }
+      if (kind === "ticket") {
+        const sale = (state.salesHistory || []).find(s => s.id === targetId);
+        return sale ? buildSaleTicketHtml(sale) : "";
+      }
+      if (kind === "precuenta") {
+        const order = state.activeOrders[targetId];
+        return order && order.items.length ? buildPreBillHtml(order) : "";
+      }
+      return "";
+    }
+
+    function printRequestedByPhones() {
+      if (!isAdmin() || !getPrintPrefs().printStation) return;
+      pendingPrintRequests().forEach(log => {
+        markPrintRequestsDone([log.id]);
+        const html = buildRequestedHtml(log.print);
+        if (html) queuePrint(html);
+        else showToast(`No encontré lo que ${log.user} pidió imprimir.`, "warning");
+      });
+    }
+
+    // Una impresión a la vez: cada papel sale con su propio largo
+    const printQueue = [];
+    let printQueueBusy = false;
+    function queuePrint(html) {
+      printQueue.push(html);
+      if (!printQueueBusy) runPrintQueue();
+    }
+    function runPrintQueue() {
+      if (!printQueue.length) { printQueueBusy = false; return; }
+      printQueueBusy = true;
+      try { printHtml(printQueue.shift(), "ticket"); }
+      finally { window.setTimeout(runPrintQueue, 1200); }
     }
 
     function buildKitchenTicketHtml(t) {
@@ -1364,6 +1500,7 @@
     function printKitchenTicket(ticketId) {
       const t = (state.kitchenTickets || []).find(x => x.id === ticketId);
       if (!t) { showToast("No encontré esa comanda.", "warning"); return; }
+      if (printsOnLaptop()) { requestRemotePrint("comanda", t.id, `la comanda de ${t.tableName}`); return; }
       markKdsPrinted([t.id]);
       printHtml(buildKitchenTicketHtml(t), "ticket");
     }
@@ -1371,9 +1508,14 @@
     function printPreBill(tableId) {
       const o = state.activeOrders[tableId];
       if (!o || !o.items.length) { showToast("Esa mesa no tiene consumo para imprimir.", "warning"); return; }
+      if (printsOnLaptop()) { requestRemotePrint("precuenta", tableId, `la precuenta de ${o.tableName}`); return; }
+      printHtml(buildPreBillHtml(o), "ticket");
+    }
+
+    function buildPreBillHtml(o) {
       const total = o.items.reduce((a, b) => a + (Number(b.price) || 0) * (Number(b.qty) || 0), 0);
       const now = new Date();
-      printHtml(`
+      return `
         <div style="text-align:center">
           <div style="font-size:15px;font-weight:800">${esc(state.businessName)}</div>
           <div style="font-weight:800">PRECUENTA</div>
@@ -1385,14 +1527,19 @@
         <div style="border-top:1px dashed #000;margin:6px 0"></div>
         <div style="display:flex;justify-content:space-between;font-weight:800;font-size:14px"><span>TOTAL</span><span>${money(total)}</span></div>
         <div style="text-align:center;margin-top:8px;font-size:11px">Documento no válido como comprobante de pago</div>
-      `, "ticket");
+      `;
     }
 
     let autoPrintBusy = false;
     // Al entrar (PIN o sesión recuperada) imprime las comandas pendientes que llegaron con la ventana cerrada.
     // Las ya impresas en este equipo no se repiten.
     function scheduleAutoPrintPending() {
-      window.setTimeout(() => { try { autoPrintNewComandas(); } catch (printError) {} }, 1500);
+      window.setTimeout(runAutoPrint, 1500);
+    }
+
+    function runAutoPrint() {
+      try { autoPrintNewComandas(); } catch (printError) {}
+      try { printRequestedByPhones(); } catch (printError) {}
     }
 
     function autoPrintNewComandas() {
@@ -1404,8 +1551,7 @@
       autoPrintBusy = true;
       try {
         fresh.forEach(t => markKdsPrinted([t.id]));
-        // varias comandas a la vez salen en una sola impresión, una tras otra
-        printHtml(fresh.map(buildKitchenTicketHtml).join('<div style="page-break-after:always;border-top:2px solid #000;margin:14px 0"></div>'), "ticket");
+        fresh.forEach(t => queuePrint(buildKitchenTicketHtml(t)));
       } finally {
         autoPrintBusy = false;
       }
@@ -1475,7 +1621,7 @@
             <p class="pos-dialog__msg" style="margin-bottom:10px">${sale.status === "anulado" ? "Esta boleta está anulada." : `${esc(sale.tableName)} · ${money(sale.total)} · ${esc(sale.method)}`}</p>
             <div class="pos-ticket-paper">${buildSaleTicketHtml(sale)}</div>
             <div class="pos-dialog__actions" style="flex-wrap:wrap">
-              <button type="button" class="pos-btn-primary" data-act="print">🖨️ Imprimir</button>
+              <button type="button" class="pos-btn-primary" data-act="print">🖨️ ${printsOnLaptop() ? "Imprimir en ticketera" : "Imprimir"}</button>
               <button type="button" class="pos-btn-success" data-act="wa">WhatsApp</button>
               <button type="button" class="pos-btn-ghost" data-act="close" style="flex-basis:100%">Listo</button>
             </div>
@@ -1497,6 +1643,7 @@
     function printSaleTicket(saleId) {
       const sale = state.salesHistory.find(s => s.id === saleId);
       if (!sale) return;
+      if (printsOnLaptop()) { requestRemotePrint("ticket", sale.id, `el ticket ${sale.id} de ${sale.tableName}`); return; }
       printHtml(buildSaleTicketHtml(sale), "ticket");
     }
 
@@ -2541,6 +2688,7 @@
             </div>
             <div class="flex items-center gap-2 flex-wrap justify-end">
               <button onclick="togglePrintPref('autoComanda')" class="px-3 py-1.5 rounded-full text-xs font-bold border ${getPrintPrefs().autoComanda ? "bg-emerald-600/20 border-emerald-500 text-emerald-300" : "bg-slate-900 border-slate-700 text-slate-300"}" title="Solo en este equipo">🖨️ Auto-imprimir comandas: ${getPrintPrefs().autoComanda ? "SÍ" : "NO"}</button>
+              ${isAdmin() ? `<button onclick="togglePrintPref('printStation')" class="px-3 py-1.5 rounded-full text-xs font-bold border ${getPrintPrefs().printStation ? "bg-emerald-600/20 border-emerald-500 text-emerald-300" : "bg-slate-900 border-slate-700 text-slate-300"}" title="Actívalo solo en la laptop que tiene la ticketera">📱 Imprimir lo que pidan los celulares: ${getPrintPrefs().printStation ? "SÍ" : "NO"}</button>` : ""}
               <span class="px-3 py-1 rounded-full bg-orange-600/20 text-orange-400 text-xs font-bold">${activeTickets.length} Comandas Activas</span>
             </div>
           </div>
@@ -3060,7 +3208,7 @@
       if (!currentUser) restoreSecureSession();
       else pollSecureState();
     });
-    window.setInterval(pollSecureState, 2500);
+    startPolling();
     render();
     restoreSecureSession();
   </script>
