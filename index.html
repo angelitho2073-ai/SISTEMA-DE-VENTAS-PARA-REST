@@ -229,8 +229,74 @@
     @keyframes splash-in { from { opacity: 0; transform: scale(.6) rotate(-8deg); } 65% { opacity: 1; transform: scale(1.06) rotate(1deg); } }
     @keyframes splash-bar { from { transform: scaleX(0); } }
     @keyframes splash-out { to { opacity: 0; visibility: hidden; } }
+
+    /* Segunda tanda de animaciones. Las continuas usan --now para no reiniciarse al redibujar */
+    .pos-table-card::after, .pos-kds::after { animation-delay: calc(0ms - var(--now, 0ms)) !important; }
+    .pos-table-card[data-state="cocina"]::before, .pos-kds[data-state="preparando"]::before {
+      background: linear-gradient(90deg, var(--state) 0 35%, #fff 50%, var(--state) 65% 100%); background-size: 300% 100%;
+      animation: pos-stripe 2.4s linear infinite; animation-delay: calc(0ms - var(--now, 0ms));
+    }
+    @keyframes pos-stripe { from { background-position: 150% 0; } to { background-position: 0 0; } }
+    [data-tab-in] nav .is-active .pos-nav-icon { animation: pos-nav .5s var(--ease); animation-delay: calc(0ms - var(--t)); }
+    @keyframes pos-nav { 35% { transform: translateY(-4px) scale(1.28) rotate(-8deg); } 70% { transform: translateY(1px) scale(.96) rotate(4deg); } }
+    nav [data-fx="badge"] { animation: pos-beat 1.8s ease-in-out infinite; animation-delay: calc(0ms - var(--now, 0ms)); }
+    nav [data-fx="badge"].fx-new, nav [data-fx="badge"].fx-change { animation: pos-pop-in .5s var(--ease); animation-delay: calc(0ms - var(--t)); }
+    @keyframes pos-beat { 12% { transform: scale(1.18); } 26% { transform: scale(1); } }
+    [data-menu-in] .pos-menu-grid > button { animation: pos-dish .32s var(--ease) backwards; animation-delay: calc(var(--d, 0ms) - var(--t)); }
+    .pos-menu-grid > button:nth-child(3n+2) { --d: 45ms; } .pos-menu-grid > button:nth-child(3n) { --d: 90ms; }
+    .pos-menu-grid > button:nth-child(n+7) { --d: 130ms; }
+    @keyframes pos-dish { from { opacity: 0; transform: scale(.86); } }
+    [data-tab-in] .pos-view tbody tr { animation: pos-row .36s var(--ease) backwards; animation-delay: calc(140ms - var(--t)); }
+    [data-tab-in] .pos-view tbody tr:nth-child(2n) { animation-delay: calc(190ms - var(--t)); }
+    @keyframes pos-row { from { opacity: 0; transform: translateX(-14px); } }
+    #checkout-confirm, #app button[onclick="sendOrderToKitchen()"] { position: relative; overflow: hidden; }
+    #checkout-confirm::after, #app button[onclick="sendOrderToKitchen()"]:disabled::after {
+      content: ""; position: absolute; inset: 0; pointer-events: none; transform: translateX(-110%);
+      background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 32%) 50%, transparent 65%);
+      animation: pos-shine 2.8s ease-in-out infinite; animation-delay: calc(0ms - var(--now, 0ms));
+    }
+    #app button[onclick="sendOrderToKitchen()"]:disabled::after { animation-duration: 1s; }
+    @keyframes pos-shine { 45%, 100% { transform: translateX(110%); } }
+    .pos-toast { animation: pos-toast-side .34s var(--ease) both; }
+    .pos-toast.is-leaving { animation: pos-toast-out .24s ease-in both; }
+    @keyframes pos-toast-side { from { opacity: 0; transform: translateX(60px); } }
+    @keyframes pos-toast-out { to { opacity: 0; transform: translateX(60px); } }
+    .pos-dialog { animation: pos-dialog .3s var(--ease); }
+    @keyframes pos-dialog { from { opacity: 0; transform: translateY(24px) scale(.94); } }
+
+    .login-hero { position: relative; overflow: hidden; isolation: isolate; }
+    .login-hero::before {
+      content: ""; position: absolute; inset: 0; z-index: -1; background-image: inherit; background-size: cover; background-position: center;
+      animation: pos-zoom 14s ease-in-out infinite alternate; animation-delay: calc(0ms - var(--now, 0ms));
+    }
+    @keyframes pos-zoom { from { transform: scale(1); } to { transform: scale(1.09); } }
+    [data-login-in] .login-keys > button { animation: pos-dish .34s var(--ease) backwards; animation-delay: calc(var(--d, 0ms) - var(--t)); }
+    .login-keys > button { --d: 160ms; } .login-keys > button:nth-child(n+4) { --d: 210ms; }
+    .login-keys > button:nth-child(n+7) { --d: 260ms; } .login-keys > button:nth-child(n+10) { --d: 310ms; }
+    .pin-busy > * { animation: pos-wave .9s ease-in-out infinite; animation-delay: calc(var(--d, 0ms) - var(--now, 0ms)); }
+    .pin-busy > :nth-child(2) { --d: 110ms; } .pin-busy > :nth-child(3) { --d: 220ms; } .pin-busy > :nth-child(4) { --d: 330ms; }
+    @keyframes pos-wave { 30% { transform: translateY(-7px); } 60% { transform: translateY(0); } }
+
+    #fx-root { position: fixed; inset: 0; z-index: 150; pointer-events: none; overflow: hidden; }
+    .fx-tap { position: absolute; width: 74px; height: 74px; margin: -37px 0 0 -37px; border-radius: 50%; background: rgb(255 170 120 / 34%); animation: fx-tap .45s ease-out both; }
+    @keyframes fx-tap { from { transform: scale(.15); opacity: 1; } to { transform: scale(1); opacity: 0; } }
+    .fx-fly {
+      position: absolute; min-width: 34px; padding: 6px 9px; border-radius: 99px; text-align: center; font-size: 13px; font-weight: 800; color: #fff;
+      background: linear-gradient(180deg, #f28a55, #cf5826); box-shadow: 0 8px 22px rgb(230 107 53 / 50%); opacity: 0;
+    }
+    .fx-done { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; animation: fx-leave .25s ease 1s both; }
+    .fx-done > div {
+      display: grid; justify-items: center; gap: 12px; padding: 26px 34px; border-radius: 28px; background: #10251f; border: 1px solid #1f6b4f;
+      color: #d9ffee; font-size: 19px; box-shadow: 0 30px 90px rgb(0 0 0 / 60%); animation: pos-arrive .45s var(--ease) both;
+    }
+    .fx-done svg { width: 84px; height: 84px; fill: none; stroke: #2fd598; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+    .fx-done circle { stroke-dasharray: 145; animation: fx-draw .5s ease-out both; }
+    .fx-done path { stroke-dasharray: 40; stroke-width: 5; animation: fx-draw-check .32s ease-out .38s both; }
+    @keyframes fx-draw { from { stroke-dashoffset: 145; } }
+    @keyframes fx-draw-check { from { stroke-dashoffset: 40; } }
+    @keyframes fx-leave { to { opacity: 0; } }
     @media (prefers-reduced-motion: reduce) {
-      #app *, #app *::after, .pos-dialog, .pos-dialog-backdrop, .pos-toast__icon, #splash svg, #splash b { animation: none !important; }
+      #app *, #app *::before, #app *::after, .pos-dialog, .pos-dialog-backdrop, .pos-toast__icon, #splash svg, #splash b { animation: none !important; }
     }
   </style>
 </head>
@@ -238,6 +304,7 @@
 
   <div id="splash" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="nb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f98b45"/><stop offset=".55" stop-color="#df5a22"/><stop offset="1" stop-color="#a8330f"/></linearGradient><linearGradient id="ng" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe3a0"/><stop offset="1" stop-color="#f0ab3f"/></linearGradient><linearGradient id="nr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4473a"/><stop offset="1" stop-color="#b3141c"/></linearGradient></defs><rect width="512" height="512" fill="url(#nb)"/><circle cx="256" cy="250" r="186" fill="#fff" opacity=".1"/><g stroke="#3a1010" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"><path d="M92 252C74 208 122 192 156 222C206 258 306 258 356 222C390 192 438 208 420 252C400 312 326 330 256 330C186 330 112 312 92 252Z" fill="url(#ng)"/><path d="M174 240C180 158 206 108 256 108C306 108 332 158 338 240C310 264 202 264 174 240Z" fill="url(#ng)"/><path d="M177 208C208 232 304 232 335 208L338 240C310 264 202 264 174 240Z" fill="#1f7a45"/><path d="M364 372C380 366 390 354 392 338" fill="none" stroke="#3a1010" stroke-width="28"/><path d="M364 372C380 366 390 354 392 338" fill="none" stroke="#2f9e57" stroke-width="13"/><path d="M134 362C180 396 286 398 340 358C358 346 382 362 372 384C338 446 196 444 130 374C124 366 128 358 134 362Z" fill="url(#nr)"/></g><path d="M212 146C200 164 194 182 191 198M136 262C160 284 196 294 226 297" fill="none" stroke="#fff6da" stroke-width="10" stroke-linecap="round" opacity=".75"/><path d="M196 398C246 414 306 406 340 378" fill="none" stroke="#ffb0a0" stroke-width="9" stroke-linecap="round" opacity=".75"/></svg><b>El Norteñito</b><i></i></div>
   <div id="app"></div>
+  <div id="fx-root" aria-hidden="true"></div>
   <div id="print-ticket-area"></div>
   <div id="dialog-root" aria-live="assertive"></div>
   <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
@@ -317,7 +384,10 @@
       toast.append(icon, text, close);
       root.appendChild(toast);
       while (root.children.length > 4) root.firstElementChild.remove();
+      window.setTimeout(() => toast.classList.add("is-leaving"), durationMs - 240);
       window.setTimeout(() => toast.remove(), durationMs);
+      if (tone === "success" && /enviada a Cocina\.$/.test(message)) celebrate("¡Enviado a cocina!");
+      if (tone === "success" && /^.+ cobrada: /.test(message)) celebrate("¡Cobrado!");
     }
 
     window.alert = message => showToast(message, /^(no |solo |esta mesa |esa mesa |la caja |caja |tu perfil|ingresa |escribe |el pin |rol inválido|no se pudo|no hay )/i.test(String(message || "").trim()) ? "warning" : "info");
@@ -2931,6 +3001,82 @@
     const fxStart = {};               // cuándo empezó cada entrada (pantalla, panel, ventana)
     const fxChanges = new Map();      // elementos que acaban de llegar o cambiar
 
+    let lastMenuCategory = "";
+    const fxCounts = new Map();       // montos que están subiendo o bajando hasta su valor
+    const calmScreen = () => document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const moneyIn = text => Number(String(text).replace(/[^0-9.-]/g, "")) || 0;
+
+    // Con temporizador y no con cuadros de animación: si el navegador los pausa, el monto quedaría a medias
+    let countTimer = 0;
+    function runCounts() {
+      window.clearTimeout(countTimer);
+      if (!fxCounts.size) return;
+      const now = Date.now();
+      document.querySelectorAll("#app [data-num]").forEach(el => {
+        const count = fxCounts.get(el.dataset.num);
+        if (!count) return;
+        const step = calmScreen() ? 1 : Math.min(1, (now - count.at) / 650);
+        if (step >= 1) { el.textContent = el.dataset.full; return; }
+        const value = count.from + (count.to - count.from) * (1 - Math.pow(1 - step, 3));
+        el.textContent = /^S\//.test(el.dataset.full) ? "S/ " + value.toFixed(2) : String(Math.round(value));
+      });
+      fxCounts.forEach((count, name) => { if (now - count.at >= 650 || calmScreen()) fxCounts.delete(name); });
+      if (fxCounts.size) countTimer = window.setTimeout(runCounts, 24);
+    }
+
+    // Adornos sueltos encima de la pantalla: no reciben toques y se borran solos
+    function addEffect(className, html, ms) {
+      if (calmScreen()) return null;
+      const el = document.createElement("div");
+      el.className = className;
+      el.innerHTML = html;
+      document.getElementById("fx-root").appendChild(el);
+      window.setTimeout(() => el.remove(), ms);
+      return el;
+    }
+
+    function celebrate(text) {
+      try {
+        const root = document.getElementById("fx-root");
+        root.querySelectorAll(".fx-done").forEach(el => el.remove());
+        addEffect("fx-done", `<div><svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="23"/><path d="M15 27l8 8 15-17"/></svg><b>${esc(text)}</b></div>`, 1250);
+      } catch (error) {}
+    }
+
+    document.addEventListener("pointerdown", event => {
+      try {
+        const button = event.target.closest && event.target.closest("button");
+        if (!button || button.disabled) return;
+        const el = addEffect("fx-tap", "", 480);
+        if (el) { el.style.left = event.clientX + "px"; el.style.top = event.clientY + "px"; }
+      } catch (error) {}
+    }, { passive: true });
+
+    // El plato "vuela" desde el menú hasta el total del pedido
+    document.addEventListener("click", event => {
+      try {
+        const dish = event.target.closest && event.target.closest('[onclick^="addItemToOrder"]');
+        if (!dish) return;
+        const from = dish.getBoundingClientRect();
+        window.setTimeout(() => {
+          try {
+            const total = document.querySelector('#app [data-fx="total"]');
+            const el = total && addEffect("fx-fly", "+1", 620);
+            if (!el) return;
+            const to = total.getBoundingClientRect();
+            const x = from.left + from.width / 2, y = from.top + from.height / 2;
+            const dx = to.left + to.width / 2 - x, dy = Math.min(to.top + to.height / 2, innerHeight - 90) - y;
+            el.style.left = x + "px"; el.style.top = y + "px";
+            el.animate([
+              { transform: "translate(-50%,-50%) scale(.5)", opacity: 0 },
+              { transform: `translate(-50%,-50%) translate(${dx * .35}px, ${dy * .35 - 46}px) scale(1.15)`, opacity: 1, offset: .4 },
+              { transform: `translate(-50%,-50%) translate(${dx}px, ${dy}px) scale(.45)`, opacity: .2 }
+            ], { duration: 560, easing: "cubic-bezier(.4,.1,.4,1)", fill: "both" });
+          } catch (error) {}
+        }, 0);
+      } catch (error) {}
+    }, true);
+
     function currentScreenKeys() {
       if (!currentUser) return { tab: "login", panel: "", modal: "" };
       return {
@@ -2950,6 +3096,7 @@
       return {
         keys: screenKeys,
         values: new Map([...root.querySelectorAll("[data-fx]")].map(el => [el.dataset.fx, el.dataset.fxv])),
+        nums: new Map([...root.querySelectorAll("[data-num]")].map(el => [el.dataset.num, moneyIn(el.dataset.full || el.textContent)])),
         scrolls: scrollAreas(root).map(el => [el.scrollLeft, el.scrollTop]),
         category: category && category.value,
         typing: currentUser && fields.includes(field) ? {
@@ -2968,13 +3115,17 @@
       if (!sameTab) { fxStart.tab = now; fxChanges.clear(); }
       if (sameTab && keys.panel && !samePanel) fxStart.panel = now;
       if (keys.modal && keys.modal !== last.modal) fxStart.modal = now;
+      if (keys.panel && (!samePanel || menuCategoryFilter !== lastMenuCategory)) fxStart.menu = now;
+      lastMenuCategory = menuCategoryFilter;
 
       const entering = name => now - (fxStart[name] || 0) < FX_MS;
       root.toggleAttribute("data-login-in", keys.tab === "login" && entering("tab"));
       root.toggleAttribute("data-tab-in", keys.tab !== "login" && entering("tab"));
       root.toggleAttribute("data-panel-in", Boolean(keys.panel) && entering("panel"));
       root.toggleAttribute("data-modal-in", Boolean(keys.modal) && entering("modal"));
-      const newest = Math.max(...["tab", "panel", "modal"].map(name => entering(name) ? fxStart[name] : 0));
+      root.toggleAttribute("data-menu-in", Boolean(keys.panel) && entering("menu"));
+      const newest = Math.max(...["tab", "panel", "modal", "menu"].map(name => entering(name) ? fxStart[name] : 0));
+      root.style.setProperty("--now", `${Math.round(performance.now())}ms`);
       root.style.setProperty("--t", newest ? `${now - newest}ms` : "0ms");
 
       root.querySelectorAll("[data-fx]").forEach(el => {
@@ -2988,6 +3139,16 @@
         el.style.setProperty("--t", `${now - change.at}ms`);
         el.classList.add(fx === "login-error" ? "fx-shake" : change.kind);
       });
+
+      root.querySelectorAll("[data-num]").forEach(el => {
+        const name = el.dataset.num;
+        const to = moneyIn(el.textContent);
+        const from = sameTab ? before.nums.get(name) : 0;
+        if (from !== undefined && from !== to) fxCounts.set(name, { from, to, at: now });
+        else if (!fxCounts.has(name) || fxCounts.get(name).to !== to) fxCounts.delete(name);
+        el.dataset.full = el.textContent;
+      });
+      runCounts();
 
       // Lo que se estaba escribiendo y la posición de las listas no se pierden al redibujar
       if (samePanel && keys.modal === last.modal) {
@@ -3120,7 +3281,7 @@
         const active = activeTab === item.id;
         if (isMobile) {
           return `
-            <button onclick="activeTab='${esc(item.id)}'; render();" class="relative flex flex-col items-center justify-center px-2 py-1 rounded-xl ${active ? "text-orange-400 bg-orange-500/10" : "text-slate-400"}">
+            <button onclick="activeTab='${esc(item.id)}'; render();" class="${activeTab === item.id ? "is-active " : ""}relative flex flex-col items-center justify-center px-2 py-1 rounded-xl ${active ? "text-orange-400 bg-orange-500/10" : "text-slate-400"}">
               ${item.icon}
               <span class="text-[11px] font-medium mt-1">${item.label.split(" ")[0]}</span>
               ${item.badge ? `<span data-fx="badge" data-fxv="${item.badge}" class="absolute top-0 right-1 bg-red-600 text-white text-[10px] font-bold px-1.5 rounded-full">${item.badge}</span>` : ""}
@@ -3128,7 +3289,7 @@
           `;
         }
         return `
-          <button onclick="activeTab='${esc(item.id)}'; render();" class="w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-semibold transition ${active ? "bg-orange-600 text-white" : "text-slate-300 hover:bg-slate-800"}">
+          <button onclick="activeTab='${esc(item.id)}'; render();" class="${activeTab === item.id ? "is-active " : ""}w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-semibold transition ${active ? "bg-orange-600 text-white" : "text-slate-300 hover:bg-slate-800"}">
             <span class="flex items-center gap-2.5">${item.icon} ${item.label}</span>
             ${item.badge ? `<span data-fx="badge" data-fxv="${item.badge}" class="bg-red-600 text-white text-xs px-2 py-0.5 rounded-full">${item.badge}</span>` : ""}
           </button>
@@ -3181,7 +3342,7 @@
               </label>
               <div class="bg-white border border-slate-200 rounded-2xl p-4 text-center mb-4 shadow-sm">
                 <div class="text-xs text-slate-500 mb-3">${loginBusy ? "Validando acceso seguro..." : "PIN de 4 dígitos"}</div>
-                <div class="flex justify-center gap-3" role="status" aria-label="PIN ingresado">
+                <div class="${loginBusy ? "pin-busy " : ""}flex justify-center gap-3" role="status" aria-label="PIN ingresado">
                   ${[0,1,2,3].map(i => `
                     <div data-fx="pin${i}" data-fxv="${pinBuffer[i] ? 1 : 0}" class="w-12 h-12 rounded-xl border ${pinBuffer[i] ? "border-orange-500 bg-orange-50 text-orange-600" : "border-slate-200 bg-slate-50 text-slate-300"} flex items-center justify-center text-xl font-bold">
                       ${pinBuffer[i] ? "●" : ""}
@@ -3191,7 +3352,7 @@
                 ${loginError ? `<div data-fx="login-error" data-fxv="${esc(loginError)}" class="mt-3 text-xs text-red-600 font-semibold">${loginError}</div>` : ""}
               </div>
 
-              <div class="grid grid-cols-3 gap-2.5 mb-5">
+              <div class="login-keys grid grid-cols-3 gap-2.5 mb-5">
                 ${[1,2,3,4,5,6,7,8,9].map(n => `
                   <button onclick="handlePinDigit('${n}')" class="py-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 active:scale-95 text-lg font-semibold text-slate-800 transition shadow-sm">${n}</button>
                 `).join("")}
@@ -3289,12 +3450,12 @@
                 <input type="text" value="${menuSearchQuery}" oninput="menuSearchQuery=this.value; render();" placeholder="Buscar plato o bebida..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-orange-500" />
                 <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
                   ${categories.map(c => `
-                    <button onclick="menuCategoryFilter='${c}'; render();" class="px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${menuCategoryFilter === c ? "bg-orange-600 text-white" : "bg-slate-800 text-slate-300"}">${c}</button>
+                    <button onclick="menuCategoryFilter='${c}'; render();" ${menuCategoryFilter === c ? `data-fx="categoria" data-fxv="${c}"` : ""} class="px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${menuCategoryFilter === c ? "bg-orange-600 text-white" : "bg-slate-800 text-slate-300"}">${c}</button>
                   `).join("")}
                 </div>
               </div>
 
-              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
+              <div class="pos-menu-grid grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
                 ${filteredMenu.map(p => `
                   <button onclick="addItemToOrder('${esc(p.id)}')" ${!p.available ? "disabled" : ""} class="p-3 rounded-xl border text-left transition ${p.available ? "bg-slate-950 border-slate-800 hover:border-orange-500 active:scale-95" : "bg-slate-950/40 border-slate-900 opacity-50 cursor-not-allowed"}">
                     <div class="font-semibold text-xs text-white line-clamp-2">${esc(p.name)}</div>
@@ -3363,8 +3524,8 @@
               <p class="text-xs text-slate-400">Los pedidos llegan solos cuando el mesero los envía</p>
             </div>
             <div class="flex items-center gap-2 flex-wrap lg:justify-end">
-              <button onclick="togglePrintPref('autoComanda')" class="px-3 py-1.5 rounded-full text-xs font-bold border ${getPrintPrefs().autoComanda ? "bg-emerald-600/20 border-emerald-500 text-emerald-300" : "bg-slate-900 border-slate-700 text-slate-300"}" title="Solo en este equipo">🖨️ Auto-imprimir comandas: ${getPrintPrefs().autoComanda ? "SÍ" : "NO"}</button>
-              ${isAdmin() ? `<button onclick="togglePrintPref('printStation')" class="px-3 py-1.5 rounded-full text-xs font-bold border ${getPrintPrefs().printStation ? "bg-emerald-600/20 border-emerald-500 text-emerald-300" : "bg-slate-900 border-slate-700 text-slate-300"}" title="Actívalo solo en la laptop que tiene la ticketera">📱 Imprimir lo que pidan los celulares: ${getPrintPrefs().printStation ? "SÍ" : "NO"}</button>` : ""}
+              <button onclick="togglePrintPref('autoComanda')" data-fx="pref:autoComanda" data-fxv="${getPrintPrefs().autoComanda}" class="px-3 py-1.5 rounded-full text-xs font-bold border ${getPrintPrefs().autoComanda ? "bg-emerald-600/20 border-emerald-500 text-emerald-300" : "bg-slate-900 border-slate-700 text-slate-300"}" title="Solo en este equipo">🖨️ Auto-imprimir comandas: ${getPrintPrefs().autoComanda ? "SÍ" : "NO"}</button>
+              ${isAdmin() ? `<button onclick="togglePrintPref('printStation')" data-fx="pref:printStation" data-fxv="${getPrintPrefs().printStation}" class="px-3 py-1.5 rounded-full text-xs font-bold border ${getPrintPrefs().printStation ? "bg-emerald-600/20 border-emerald-500 text-emerald-300" : "bg-slate-900 border-slate-700 text-slate-300"}" title="Actívalo solo en la laptop que tiene la ticketera">📱 Imprimir lo que pidan los celulares: ${getPrintPrefs().printStation ? "SÍ" : "NO"}</button>` : ""}
               <span class="px-3 py-1 rounded-full bg-orange-600/20 text-orange-400 text-xs font-bold">${activeTickets.length} ${activeTickets.length === 1 ? "comanda activa" : "comandas activas"}</span>
             </div>
           </div>
@@ -3419,7 +3580,8 @@
     }
 
     function renderCashierView() {
-      const openTables = Object.values(state.activeOrders);
+      // Tocar una mesa solo para mirarla la abre sin platos: eso todavía no es una cuenta por cobrar
+      const openTables = Object.values(state.activeOrders).filter(o => (o.items || []).length);
       const cashOpen = Boolean(state.cashRegister.isOpen);
       const openedAtMs = Number(state.cashRegister.openedAtMs) || 0;
       const validSales = cashOpen ? state.salesHistory.filter(s => s.status === "pagado" && Number(s.timestamp) >= openedAtMs) : [];
@@ -3454,12 +3616,12 @@
             ${paymentMethods.map(method => `
               <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
                 <div class="text-xs font-bold text-slate-400 uppercase">${method}</div>
-                <div class="text-2xl font-black text-white mt-1">S/ ${byMethod(method).toFixed(2)}</div>
+                <div data-num="${esc(method)}" class="text-2xl font-black text-white mt-1">S/ ${byMethod(method).toFixed(2)}</div>
               </div>
             `).join("")}
             <div class="bg-amber-950/30 border border-amber-700/40 rounded-2xl p-4">
               <div class="text-xs font-bold text-amber-300">EFECTIVO ESPERADO EN CAJA</div>
-              <div class="text-2xl font-black text-white mt-1">S/ ${cashOpen ? expectedCash.toFixed(2) : "0.00"}</div>
+              <div data-num="esperado" class="text-2xl font-black text-white mt-1">S/ ${cashOpen ? expectedCash.toFixed(2) : "0.00"}</div>
             </div>
           </div>
 
@@ -3477,7 +3639,7 @@
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
             <div class="flex items-center justify-between gap-2 flex-wrap mb-3">
               <h3 class="font-bold text-base text-white">Cuentas Abiertas por Cobrar (${openTables.length})</h3>
-              <button onclick="togglePrintPref('autoTicket')" class="px-3 py-1.5 rounded-full text-xs font-bold border ${getPrintPrefs().autoTicket ? "bg-emerald-600/20 border-emerald-500 text-emerald-300" : "bg-slate-900 border-slate-700 text-slate-300"}" title="Solo en este equipo">🖨️ Imprimir ticket al cobrar: ${getPrintPrefs().autoTicket ? "SÍ" : "NO"}</button>
+              <button onclick="togglePrintPref('autoTicket')" data-fx="pref:autoTicket" data-fxv="${getPrintPrefs().autoTicket}" class="px-3 py-1.5 rounded-full text-xs font-bold border ${getPrintPrefs().autoTicket ? "bg-emerald-600/20 border-emerald-500 text-emerald-300" : "bg-slate-900 border-slate-700 text-slate-300"}" title="Solo en este equipo">🖨️ Imprimir ticket al cobrar: ${getPrintPrefs().autoTicket ? "SÍ" : "NO"}</button>
             </div>
             ${openTables.length === 0 ? `<div class="text-sm text-slate-500 py-4">No hay mesas abiertas pendientes de cobro.</div>` : `
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -3565,7 +3727,7 @@
               <label class="text-xs font-bold text-slate-400 uppercase block mb-2">Método de Pago</label>
               <div class="grid grid-cols-2 gap-2">
                 ${(state.paymentMethods || DEFAULT_STATE.paymentMethods).map(m => `
-                  <button onclick="checkoutModal.method='${m}'; render();" class="py-2.5 rounded-xl font-bold text-sm border ${checkoutModal.method === m ? "bg-orange-600 border-orange-500 text-white" : "bg-slate-950 border-slate-800 text-slate-300"}">${m}</button>
+                  <button onclick="checkoutModal.method='${m}'; render();" ${checkoutModal.method === m ? `data-fx="metodo" data-fxv="${m}"` : ""} class="py-2.5 rounded-xl font-bold text-sm border ${checkoutModal.method === m ? "bg-orange-600 border-orange-500 text-white" : "bg-slate-950 border-slate-800 text-slate-300"}">${m}</button>
                 `).join("")}
               </div>
             </div>
@@ -3732,15 +3894,15 @@ ${renderSalesArchives()}
           <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
               <div class="text-xs text-slate-400">Ingresos Totales</div>
-              <div class="text-2xl font-black text-emerald-400 mt-1">S/ ${totalRevenue.toFixed(2)}</div>
+              <div data-num="ingresos" class="text-2xl font-black text-emerald-400 mt-1">S/ ${totalRevenue.toFixed(2)}</div>
             </div>
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
               <div class="text-xs text-slate-400">Boletas Cobradas</div>
-              <div class="text-2xl font-black text-white mt-1">${paidCount}</div>
+              <div data-num="boletas" class="text-2xl font-black text-white mt-1">${paidCount}</div>
             </div>
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
               <div class="text-xs text-slate-400">Mesas Activas</div>
-              <div class="text-2xl font-black text-orange-400 mt-1">${Object.keys(state.activeOrders).length} / ${state.tables.length}</div>
+              <div class="text-2xl font-black text-orange-400 mt-1">${Object.values(state.activeOrders).filter(o => (o.items || []).length).length} / ${state.tables.length}</div>
             </div>
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
               <div class="text-xs text-slate-400">Personal Activo</div>
