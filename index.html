@@ -206,7 +206,7 @@
     let lastSaveErrorAt = 0;
     let kitchenSendBusy = false;
 
-    function showToast(message, tone = "info") {
+    function showToast(message, tone = "info", durationMs = tone === "warning" ? 6500 : 4200) {
       const root = document.getElementById("toast-root");
       if (!root) return;
       const toast = document.createElement("div");
@@ -227,7 +227,7 @@
       toast.append(icon, text, close);
       root.appendChild(toast);
       while (root.children.length > 4) root.firstElementChild.remove();
-      window.setTimeout(() => toast.remove(), tone === "warning" ? 6500 : 4200);
+      window.setTimeout(() => toast.remove(), durationMs);
     }
 
     window.alert = message => showToast(message, /^(no |solo |esta mesa |esa mesa |la caja |caja |tu perfil|ingresa |escribe |el pin |rol inválido|no se pudo|no hay )/i.test(String(message || "").trim()) ? "warning" : "info");
@@ -414,9 +414,11 @@
       window.addEventListener("afterprint", cleanup);
       try {
         window.print();
+        return true;
       } catch (error) {
         cleanup();
         showToast("Este navegador no permite imprimir desde aquí. Abre el sistema en Chrome o Edge para imprimir.", "warning");
+        return false;
       }
     }
 
@@ -791,6 +793,7 @@
     // En uso: cada 5 s. Tras una hora sin movimiento: cada 20 s. Con la pantalla apagada o en otra app no se
     // consulta, salvo en el equipo que imprime. Así se cuida el límite mensual de consultas de Supabase.
     const POLL_ACTIVE_MS = 5000;
+    const POLL_PRINTING_MS = 2000;
     const POLL_QUIET_MS = 20000;
     const POLL_QUIET_AFTER_MS = 60 * 60 * 1000;
     let lastPollAt = 0;
@@ -803,6 +806,7 @@
 
     function pollDelayMs() {
       if (document.hidden && !isPrintingDevice()) return Infinity;
+      if (isWaitingForPrint()) return POLL_PRINTING_MS;
       return Date.now() - lastActivityAt > POLL_QUIET_AFTER_MS ? POLL_QUIET_MS : POLL_ACTIVE_MS;
     }
 
@@ -1398,7 +1402,9 @@
     // Solo el Administrador recibe la bitácora completa: la laptop que imprime debe entrar como Admin.
     const PRINT_REQUESTS_KEY = "nortenito_print_requests_v1";
     const PRINT_REQUEST_MAX_AGE_MS = 30 * 60 * 1000;
-    let lastPrintRequest = { key: "", at: 0 };
+    const PRINT_REPLY_WAIT_MS = 30000;
+    const remotePrints = {};      // celular: lo que pidió imprimir y en qué va
+    const receiptsToSend = {};    // laptop: avisos de "ya se imprimió" que faltan guardar
 
     function printsOnLaptop() {
       return !getPrintPrefs().printStation && window.matchMedia("(pointer: coarse)").matches;
@@ -1406,17 +1412,83 @@
 
     async function requestRemotePrint(kind, targetId, label) {
       const key = kind + ":" + targetId;
-      if (lastPrintRequest.key === key && Date.now() - lastPrintRequest.at < 5000) {
-        showToast("Ya se pidió esa impresión. Espera unos segundos.");
+      const previous = remotePrints[key];
+      if (previous && previous.status === "wait") {
+        showToast("Ya se está imprimiendo. Espera el aviso de «Listo».");
         return;
       }
-      lastPrintRequest = { key, at: Date.now() };
       addLog(`Pidió imprimir ${label}`);
-      state.auditLogs[0].print = { kind, targetId, at: Date.now() };
+      const log = state.auditLogs[0];
+      log.print = { kind, targetId, at: Date.now() };
+      const request = { id: log.id, label, at: Date.now(), status: "wait" };
+      remotePrints[key] = request;
+      refreshPrintButtons();
       let confirmed = false;
       try { confirmed = await saveState(); } catch (error) {}
-      if (confirmed) showToast(`Enviado a la ticketera: ${label}.`, "success");
-      else lastPrintRequest = { key: "", at: 0 };
+      request.at = Date.now();
+      if (!confirmed) finishRemotePrint(request, "fail", `No se envió ${label}. Revisa tu internet y vuelve a tocar imprimir.`);
+    }
+
+    function finishRemotePrint(request, status, message) {
+      request.status = status;
+      request.at = Date.now();
+      showToast(message, status === "done" ? "success" : "warning", 12000);
+      if (navigator.vibrate) navigator.vibrate(status === "done" ? 200 : [200, 100, 200]);
+      refreshPrintButtons();
+    }
+
+    // Celular: la laptop responde en state.printReceipts, que todos los perfiles pueden leer
+    function checkPrintReceipts() {
+      const receipts = state.printReceipts || {};
+      Object.values(remotePrints).forEach(request => {
+        if (request.status === "done") return;
+        const receipt = receipts[request.id];
+        if (receipt && receipt.ok) finishRemotePrint(request, "done", `Listo: se imprimió ${request.label}.`);
+        else if (request.status !== "wait") return;
+        else if (receipt) finishRemotePrint(request, "fail", `La laptop no encontró ${request.label}. No se imprimió.`);
+        else if (Date.now() - request.at > PRINT_REPLY_WAIT_MS) finishRemotePrint(request, "fail", `La laptop no responde y no se confirmó ${request.label}. Revisa que esté encendida y con el sistema abierto.`);
+      });
+    }
+
+    function isWaitingForPrint() {
+      return Object.values(remotePrints).some(request => request.status === "wait");
+    }
+
+    function printButtonText(kind, targetId, normalText, short = false) {
+      const request = remotePrints[kind + ":" + targetId] || {};
+      // La precuenta se identifica por mesa: el «Listo» no debe quedar para el siguiente cliente
+      const expired = kind === "precuenta" && request.status !== "wait" && Date.now() - request.at > 60000;
+      const status = expired ? "" : request.status;
+      if (status === "wait") return short ? "⏳" : "⏳ Imprimiendo…";
+      if (status === "done") return short ? "✅" : "✅ Listo, impreso";
+      if (status === "fail") return short ? "⚠️" : "⚠️ Sin confirmar. Reintentar";
+      return normalText;
+    }
+
+    function printButtonAttrs(kind, targetId, normalText, short = false) {
+      return `data-print-kind="${kind}" data-print-id="${esc(targetId)}" data-print-text="${esc(normalText)}" data-print-short="${short ? 1 : ""}"`;
+    }
+
+    function refreshPrintButtons() {
+      document.querySelectorAll("[data-print-kind]").forEach(button => {
+        const data = button.dataset;
+        button.textContent = printButtonText(data.printKind, data.printId, data.printText, Boolean(data.printShort));
+      });
+    }
+
+    // Laptop: guarda los avisos y los reintenta en cada consulta hasta que la nube los confirme
+    function sendPrintReceipts() {
+      const confirmed = (lastSyncedState && lastSyncedState.printReceipts) || {};
+      Object.keys(receiptsToSend).forEach(id => { if (confirmed[id]) delete receiptsToSend[id]; });
+      if (!Object.keys(receiptsToSend).length || !isAdmin()) return;
+      const all = Object.entries({ ...(state.printReceipts || {}), ...receiptsToSend });
+      state.printReceipts = Object.fromEntries(all.sort((a, b) => a[1].at - b[1].at).slice(-60));
+      saveState();
+    }
+
+    function reportPrinted(id, ok) {
+      receiptsToSend[id] = { ok, at: Date.now() };
+      sendPrintReceipts();
     }
 
     function getDonePrintRequests() {
@@ -1456,22 +1528,29 @@
       pendingPrintRequests().forEach(log => {
         markPrintRequestsDone([log.id]);
         const html = buildRequestedHtml(log.print);
-        if (html) queuePrint(html);
-        else showToast(`No encontré lo que ${log.user} pidió imprimir.`, "warning");
+        if (html) queuePrint(html, () => reportPrinted(log.id, true));
+        else {
+          reportPrinted(log.id, false);
+          showToast(`No encontré lo que ${log.user} pidió imprimir.`, "warning");
+        }
       });
     }
 
     // Una impresión a la vez: cada papel sale con su propio largo
     const printQueue = [];
     let printQueueBusy = false;
-    function queuePrint(html) {
-      printQueue.push(html);
+    function queuePrint(html, onPrinted) {
+      printQueue.push({ html, onPrinted });
       if (!printQueueBusy) runPrintQueue();
     }
     function runPrintQueue() {
       if (!printQueue.length) { printQueueBusy = false; return; }
       printQueueBusy = true;
-      try { printHtml(printQueue.shift(), "ticket"); }
+      const job = printQueue.shift();
+      try {
+        const printed = printHtml(job.html, "ticket");
+        if (printed && job.onPrinted) job.onPrinted();
+      }
       finally { window.setTimeout(runPrintQueue, 1200); }
     }
 
@@ -1539,7 +1618,8 @@
 
     function runAutoPrint() {
       try { autoPrintNewComandas(); } catch (printError) {}
-      try { printRequestedByPhones(); } catch (printError) {}
+      try { sendPrintReceipts(); printRequestedByPhones(); } catch (printError) {}
+      try { checkPrintReceipts(); } catch (printError) {}
     }
 
     function autoPrintNewComandas() {
@@ -1614,6 +1694,7 @@
       const sale = typeof saleOrId === "string" ? state.salesHistory.find(s => s.id === saleOrId) : saleOrId;
       if (!sale) { showToast("No encontré ese comprobante.", "warning"); return; }
       const root = document.getElementById("dialog-root");
+      const printLabel = printsOnLaptop() ? "🖨️ Imprimir en ticketera" : "🖨️ Imprimir";
       root.innerHTML = `
         <div class="pos-dialog-backdrop" data-close="1">
           <div class="pos-dialog" role="dialog" aria-modal="true" aria-label="Ticket ${esc(sale.id)}" style="width:min(400px,100%)">
@@ -1621,7 +1702,7 @@
             <p class="pos-dialog__msg" style="margin-bottom:10px">${sale.status === "anulado" ? "Esta boleta está anulada." : `${esc(sale.tableName)} · ${money(sale.total)} · ${esc(sale.method)}`}</p>
             <div class="pos-ticket-paper">${buildSaleTicketHtml(sale)}</div>
             <div class="pos-dialog__actions" style="flex-wrap:wrap">
-              <button type="button" class="pos-btn-primary" data-act="print">🖨️ ${printsOnLaptop() ? "Imprimir en ticketera" : "Imprimir"}</button>
+              <button type="button" class="pos-btn-primary" data-act="print" ${printButtonAttrs("ticket", sale.id, printLabel)}>${printButtonText("ticket", sale.id, printLabel)}</button>
               <button type="button" class="pos-btn-success" data-act="wa">WhatsApp</button>
               <button type="button" class="pos-btn-ghost" data-act="close" style="flex-basis:100%">Listo</button>
             </div>
@@ -2723,7 +2804,7 @@
                   </div>
 
                   <div class="mt-4 pt-3 border-t border-slate-800 flex gap-2">
-                    <button onclick="printKitchenTicket('${esc(t.id)}')" title="Imprimir comanda" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 font-bold text-sm text-white">🖨️</button>
+                    <button onclick="printKitchenTicket('${esc(t.id)}')" ${printButtonAttrs("comanda", t.id, "🖨️", true)} title="Imprimir comanda" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 font-bold text-sm text-white">${printButtonText("comanda", t.id, "🖨️", true)}</button>
                     ${t.status === "pendiente" ? `
                       <button onclick="updateKitchenTicketStatus('${esc(t.id)}', 'preparando')" class="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 font-bold text-sm text-white">Empezar Preparación</button>
                     ` : ""}
@@ -2816,7 +2897,7 @@
                       </div>
                       <div class="flex flex-col gap-1.5">
                         <button ${cashOpen ? `onclick="openCheckout('${o.tableId}')"` : "disabled"} class="px-4 py-2.5 rounded-xl ${cashOpen ? "bg-emerald-600 hover:bg-emerald-500" : "bg-slate-700 opacity-60"} font-bold text-xs text-white">${cashOpen ? "Cobrar" : "Caja cerrada"}</button>
-                        ${o.items.length ? `<button onclick="printPreBill('${o.tableId}')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-200">🧾 Precuenta</button>` : ""}
+                        ${o.items.length ? `<button onclick="printPreBill('${o.tableId}')" ${printButtonAttrs("precuenta", o.tableId, "🧾 Precuenta")} class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-200">${printButtonText("precuenta", o.tableId, "🧾 Precuenta")}</button>` : ""}
                       </div>
                     </div>
                   `;
