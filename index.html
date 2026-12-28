@@ -595,7 +595,73 @@
       localStorage.setItem(STORAGE_KEY, JSON.stringify(local));
     }
 
+    // ===== Guardados rápidos =====
+    // Los guardados van en fila. Si el equipo ya tiene cambios más nuevos esperando, se manda todo junto
+    // y los de atrás reciben esa misma confirmación, sin volver a subir los datos.
+    let savesCovered = null;   // { session, left, data }: guardados en fila que ya viajaron en el anterior
+    let sentBefore = null;     // { session, state }: último envío confirmado del que parte el siguiente de la fila
+
+    const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+    function changedKeys(before, after) {
+      return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => !sameJson(before[key], after[key]));
+    }
+
+    // La nube revisa cobros, traslados y avances de cocina paso por paso: esos nunca se juntan.
+    function canSendTogether(base, mine, latest) {
+      const extra = changedKeys(mine, latest);
+      if (extra.every(key => ["auditLogs", "cloudConfig", "printReceipts"].includes(key))) return true;
+      if (!extra.every(key => ["auditLogs", "cloudConfig", "printReceipts", "activeOrders", "tables", "kitchenTickets"].includes(key))) return false;
+      if (["salesHistory", "tableTransfers"].some(key => (base[key] || []).length !== (latest[key] || []).length)) return false;
+      if (Object.keys(base.activeOrders || {}).some(tableId => !(mine.activeOrders || {})[tableId] || !(latest.activeOrders || {})[tableId])) return false;
+      const tickets = new Map((latest.kitchenTickets || []).map(ticket => [ticket.id, ticket]));
+      const known = base.kitchenTickets || [];
+      if (known.some(ticket => !sameJson(ticket, tickets.get(ticket.id)))) return false;
+      known.forEach(ticket => tickets.delete(ticket.id));
+      const tableIds = [...tickets.values()].map(ticket => ticket.tableId);
+      return new Set(tableIds).size === tableIds.length;
+    }
+
+    // El logo y el fondo pesan mucho más que los pedidos: si no cambiaron, no se suben (la nube conserva los suyos)
+    function withoutSameImages(payload) {
+      const next = { ...payload.state };
+      const base = { ...payload.baseState };
+      ["logoDataUrl", "loginBackgroundDataUrl"].forEach(key => {
+        if (key in next && key in base && next[key] === base[key]) { delete next[key]; delete base[key]; }
+      });
+      return { ...payload, state: next, baseState: base };
+    }
+
     async function callSecureApi(action, payload = {}, session = posSession, roomId = state.cloudConfig.roomId) {
+      if (action !== "save" || !payload.state || !payload.baseState) return requestSecureApi(action, payload, session, roomId);
+      if (!session || session !== posSession || roomId !== state.cloudConfig.roomId || pendingSaves < 1) {
+        return requestSecureApi(action, withoutSameImages(payload), session, roomId);
+      }
+      if (savesCovered && savesCovered.session === session && savesCovered.left > 0) {
+        savesCovered.left -= 1;
+        const data = savesCovered.data;
+        if (pendingSaves === 1) savesCovered = sentBefore = null;
+        return data;
+      }
+      savesCovered = null;
+      const base = sentBefore && sentBefore.session === session ? sentBefore.state : payload.baseState;
+      sentBefore = null;
+      let next = payload.state;
+      let covered = 0;
+      if (pendingSaves > 1) {
+        const latest = JSON.parse(JSON.stringify(state));
+        if (canSendTogether(base, next, latest)) { next = latest; covered = pendingSaves - 1; }
+      }
+      const data = await requestSecureApi(action, withoutSameImages({ ...payload, state: next, baseState: base }), session, roomId);
+      // Con más guardados en la fila, la pantalla sigue partiendo de lo que se acaba de enviar
+      if (pendingSaves > 1 && session === posSession) {
+        sentBefore = { session, state: next };
+        if (covered) savesCovered = { session, left: covered, data };
+      }
+      return data;
+    }
+
+    async function requestSecureApi(action, payload, session, roomId) {
       const headers = { apikey: SUPABASE_PUBLISHABLE_KEY, "Content-Type": "application/json" };
       if (session) headers.Authorization = "Bearer " + session;
       const controller = new AbortController();
@@ -895,11 +961,11 @@
         if (cloudPollBusy || pendingSaves > 0) { pollSoon(); return; }
         lastPollAt = Date.now();
         pollSecureState();
-      }, 200);
+      }, 80);
     }
 
     // Cuando se publica un cambio, cada equipo se recarga solo al quedar 2 minutos sin uso (no vuelve a pedir PIN)
-    const VERSION_CHECK_MS = 30 * 60 * 1000;
+    const VERSION_CHECK_MS = 5 * 60 * 1000;
     let loadedVersion = "";
     let newVersionReady = false;
     let lastVersionCheckAt = 0;
