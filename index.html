@@ -8,7 +8,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>El Norteñito POS — Sistema Integral v3.0</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="manifest" id="dynamic-manifest" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
   <style>
     * { -webkit-tap-highlight-color: transparent; }
     body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -168,25 +170,40 @@
   <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
 
   <script>
-    function setupPWA(appName = "El Norteñito", logoDataUrl = "") {
-      const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" fill="#ea580c"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-size="250" font-family="sans-serif" font-weight="bold" fill="#ffffff">SN</text></svg>`;
-      const iconUrl = "data:image/svg+xml;base64," + btoa(iconSvg);
-      const icon = logoDataUrl || iconUrl;
-      const manifest = {
-        name: `${appName} POS`,
-        short_name: appName.slice(0, 12),
-        start_url: "./",
-        display: "standalone",
-        background_color: "#0f172a",
-        theme_color: "#ea580c",
-        icons: [{ src: icon, sizes: "512x512", type: logoDataUrl ? "image/jpeg" : "image/svg+xml" }]
-      };
-      const blob = new Blob([JSON.stringify(manifest)], { type: "application/json" });
-      const previous = document.getElementById("dynamic-manifest").getAttribute("href");
-      if (previous && previous.startsWith("blob:")) URL.revokeObjectURL(previous);
-      document.getElementById("dynamic-manifest").setAttribute("href", URL.createObjectURL(blob));
+    // ===== App instalable: manifest.webmanifest + sw.js =====
+    let installEvent = null;
+    window.addEventListener("beforeinstallprompt", event => {
+      event.preventDefault();
+      installEvent = event;
+      if (!currentUser) render();
+    });
+    window.addEventListener("appinstalled", () => {
+      installEvent = null;
+      showToast("Listo: la app quedó instalada. Ábrela desde su ícono.", "success", 8000);
+      if (!currentUser) render();
+    });
+    if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
     }
-    setupPWA();
+
+    async function installApp() {
+      if (!installEvent) return;
+      const event = installEvent;
+      installEvent = null;
+      event.prompt();
+      try { await event.userChoice; } catch (error) {}
+      render();
+    }
+
+    function renderInstallHint() {
+      const installed = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+      if (installed || !window.matchMedia("(pointer: coarse)").matches) return "";
+      if (installEvent) return `<button onclick="installApp()" class="w-full mb-4 py-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-sm font-bold text-white">📲 Instalar la app en este celular</button>`;
+      const steps = /iphone|ipad|ipod/i.test(navigator.userAgent)
+        ? "En Safari toca Compartir y luego «Agregar a inicio»."
+        : "En Chrome toca el menú ⋮ y luego «Instalar app» o «Agregar a pantalla principal».";
+      return `<p class="mb-4 text-center text-xs text-slate-500">📲 Para tenerlo como app: ${steps}</p>`;
+    }
 
     const STORAGE_KEY = "sabor_nortenito_pos_v3";
     const SESSION_KEY = "sabor_nortenito_secure_session_v1";
@@ -533,7 +550,6 @@
     }
 
     let state = loadState();
-    setupPWA(state.businessName, state.logoDataUrl);
     let currentUser = null;
     let activeTab = "mesas";
     let selectedTableId = null;
@@ -798,6 +814,7 @@
     const POLL_QUIET_AFTER_MS = 60 * 60 * 1000;
     let lastPollAt = 0;
     let lastActivityAt = Date.now();
+    let lastTouchAt = Date.now();
 
     function isPrintingDevice() {
       const prefs = getPrintPrefs();
@@ -810,14 +827,44 @@
       return Date.now() - lastActivityAt > POLL_QUIET_AFTER_MS ? POLL_QUIET_MS : POLL_ACTIVE_MS;
     }
 
+    // Cuando se publica un cambio, cada equipo se recarga solo al quedar 2 minutos sin uso (no vuelve a pedir PIN)
+    const VERSION_CHECK_MS = 30 * 60 * 1000;
+    let loadedVersion = "";
+    let newVersionReady = false;
+    let lastVersionCheckAt = 0;
+
+    async function checkVersion() {
+      if (!location.protocol.startsWith("http") || Date.now() - lastVersionCheckAt < VERSION_CHECK_MS) return;
+      if (document.hidden && !isPrintingDevice()) return;
+      lastVersionCheckAt = Date.now();
+      try {
+        const response = await fetch(location.pathname, { method: "HEAD", cache: "no-store" });
+        const version = response.ok ? response.headers.get("etag") || "" : "";
+        if (!version) return;
+        if (!loadedVersion) loadedVersion = version;
+        else if (version !== loadedVersion && !newVersionReady) {
+          newVersionReady = true;
+          showToast("Hay una versión nueva. Se actualizará sola cuando no estés usando el equipo.", "info", 10000);
+        }
+      } catch (error) {}
+    }
+
+    function canReloadNow() {
+      const dialogOpen = document.getElementById("dialog-root").classList.contains("is-open");
+      return Date.now() - lastTouchAt > 2 * 60 * 1000 && navigator.onLine && !dialogOpen && !checkoutModal && !tableMoveModal
+        && !pendingSaves && !archiveBusy && !printQueueBusy && !isWaitingForPrint() && !Object.keys(receiptsToSend).length;
+    }
+
     function pollTick() {
+      checkVersion();
+      if (newVersionReady && canReloadNow()) { newVersionReady = false; location.reload(); return; }
       if (!currentUser || Date.now() - lastPollAt < pollDelayMs()) return;
       lastPollAt = Date.now();
       pollSecureState();
     }
 
     function startPolling() {
-      ["pointerdown", "keydown"].forEach(name => window.addEventListener(name, () => { lastActivityAt = Date.now(); }, true));
+      ["pointerdown", "keydown"].forEach(name => window.addEventListener(name, () => { lastActivityAt = lastTouchAt = Date.now(); }, true));
       document.addEventListener("visibilitychange", () => {
         if (document.hidden) return;
         lastActivityAt = Date.now();
@@ -1066,7 +1113,7 @@
         ? "listo"
         : activeTickets.length ? "cocina" : "ocupada";
       const transfer = {
-        id: "TRM-" + movedAtMs.toString().slice(-6),
+        id: "TRM-" + movedAtMs.toString().slice(-9),
         timestamp: movedAtMs,
         time: new Date(movedAtMs).toLocaleString("es-PE"),
         fromTableId,
@@ -1323,7 +1370,7 @@
       }
 
       const sale = {
-        id: "BOL-" + Date.now().toString().slice(-6),
+        id: "BOL-" + Date.now().toString().slice(-9),
         timestamp: Date.now(),
         date: new Date().toLocaleDateString("es-PE"),
         time: new Date().toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" }),
@@ -1620,6 +1667,7 @@
       try { autoPrintNewComandas(); } catch (printError) {}
       try { sendPrintReceipts(); printRequestedByPhones(); } catch (printError) {}
       try { checkPrintReceipts(); } catch (printError) {}
+      autoArchive();
     }
 
     function autoPrintNewComandas() {
@@ -1911,7 +1959,7 @@
         itemTotals.set(name, current);
       }));
       const closure = {
-        id: "CIE-" + Date.now().toString().slice(-5),
+        id: "CIE-" + Date.now().toString().slice(-9),
         openedAtMs,
         openedAt: state.cashRegister.openedAt,
         openedBy: state.cashRegister.openedBy,
@@ -2157,7 +2205,6 @@
       }
       state.businessName = name.slice(0, 60);
       document.title = `${state.businessName} POS — Sistema Integral v3.0`;
-      setupPWA(state.businessName, state.logoDataUrl);
       addLog(`Actualizó la marca del negocio a ${state.businessName}`);
       saveState();
       render();
@@ -2188,7 +2235,6 @@
           return;
         }
         state.logoDataUrl = logo;
-        setupPWA(state.businessName, state.logoDataUrl);
         addLog("Actualizó el logo del negocio");
         saveState();
         render();
@@ -2203,7 +2249,6 @@
     function clearBusinessLogo() {
       if (!isAdmin()) return;
       state.logoDataUrl = "";
-      setupPWA(state.businessName, "");
       addLog("Quitó la foto del logo; se muestra el distintivo predeterminado");
       saveState();
       render();
@@ -2414,17 +2459,174 @@
       a.click();
     }
 
+    // ===== Archivo de ventas antiguas =====
+    // La sala diaria se guarda y se reenvía completa en cada cambio, y la nube rechaza más de 4 MB. Por eso lo
+    // antiguo se copia a una sala de archivo, se comprueba la copia y recién entonces sale de la sala diaria.
+    const ARCHIVE_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+    const ARCHIVE_TICKETS_KEEP_MS = 24 * 60 * 60 * 1000;
+    const ARCHIVE_AUTO_MIN = 150;
+    const ARCHIVE_BATCH = 800;
+    let archiveBusy = false;
+    let nextAutoArchiveAt = 0;
+
+    const archiveKey = item => item.id + "|" + (item.timestamp || item.closedAtMs || 0);
+
+    function collectArchivable() {
+      const openedAtMs = state.cashRegister.isOpen ? Number(state.cashRegister.openedAtMs) || 0 : Infinity;
+      const limit = Math.min(Date.now() - ARCHIVE_KEEP_MS, openedAtMs);
+      const older = (items, field, max) => (items || []).filter(item => Number(item[field]) > 0 && Number(item[field]) < max).slice(-ARCHIVE_BATCH);
+      return {
+        salesHistory: older(state.salesHistory, "timestamp", limit),
+        cashClosures: older(state.cashClosures.slice(1), "closedAtMs", limit).slice(-30),   // el último cierre siempre se queda
+        tableTransfers: older(state.tableTransfers, "timestamp", limit),
+        kitchenTickets: older((state.kitchenTickets || []).filter(t => t.status === "entregado"), "timestamp", Date.now() - ARCHIVE_TICKETS_KEEP_MS)
+      };
+    }
+
+    function archiveMatches(saved, sent) {
+      return Object.keys(sent).every(key => {
+        const copies = new Map((saved[key] || []).map(item => [archiveKey(item), item]));
+        return copies.size === new Set(sent[key].map(archiveKey)).size && sent[key].every(item => {
+          const copy = copies.get(archiveKey(item));
+          return copy && copy.status === item.status && Number(copy.total || 0) === Number(item.total || 0)
+            && Number(copy.totalSales || 0) === Number(item.totalSales || 0) && (copy.items || []).length === (item.items || []).length;
+        });
+      });
+    }
+
+    async function archiveOldData() {
+      if (archiveBusy || !isAdmin() || !posSession || pendingSaves > 0) return "busy";
+      const sent = JSON.parse(JSON.stringify(collectArchivable()));
+      if (!Object.values(sent).some(items => items.length)) return "empty";
+      archiveBusy = true;
+      const mainSession = posSession;
+      const mainRoom = state.cloudConfig.roomId;
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      const room = `${mainRoom.slice(0, 55)}-hist-${stamp}-${Math.random().toString(36).slice(2, 8)}`;
+      try {
+        const created = await callSecureApi("clone_room", { targetRoomId: room }, mainSession, mainRoom);
+        const copy = { ...JSON.parse(JSON.stringify(created.state)), ...sent, shiftActive: false, printReceipts: {} };
+        await callSecureApi("save", { state: copy, baseState: created.state, baseUpdatedAt: created.updatedAt }, created.token, room);
+        const check = await callSecureApi("get", { knownUpdatedAt: "" }, created.token, room);
+        callSecureApi("logout", {}, created.token, room).catch(() => {});
+        if (!check.state || !archiveMatches(check.state, sent)) return "failed";
+        await pollSecureState();   // trae lo último antes de retirar nada
+        if (posSession !== mainSession || pendingSaves > 0) return "failed";
+
+        // Si algo cambió mientras se copiaba (por ejemplo, una anulación), se queda en la sala diaria
+        const removed = {};
+        Object.keys(sent).forEach(key => {
+          const copied = new Map(sent[key].map(item => [archiveKey(item), item.status]));
+          const isCopied = item => copied.has(archiveKey(item)) && copied.get(archiveKey(item)) === item.status;
+          removed[key] = (state[key] || []).filter(isCopied);
+          state[key] = (state[key] || []).filter(item => !isCopied(item));
+        });
+        if (removed.salesHistory.length || removed.cashClosures.length) {
+          const paid = removed.salesHistory.filter(sale => sale.status === "pagado");
+          const times = removed.salesHistory.map(sale => sale.timestamp).concat(removed.cashClosures.map(closure => closure.closedAtMs));
+          state.cashRegister.archives = [{
+            id: room, at: Date.now(), from: Math.min(...times), to: Math.max(...times),
+            count: removed.salesHistory.length, paidCount: paid.length,
+            total: Math.round(paid.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0) * 100) / 100
+          }, ...(state.cashRegister.archives || [])];
+          addLog(`Archivó ${removed.salesHistory.length} ventas antiguas (${room})`);
+        }
+        return (await saveState()) ? "done" : "failed";
+      } catch (error) {
+        return "failed";
+      } finally {
+        archiveBusy = false;
+      }
+    }
+
+    function autoArchive() {
+      if (!isAdmin() || !getPrintPrefs().printStation || archiveBusy || pendingSaves > 0 || Date.now() < nextAutoArchiveAt) return;
+      nextAutoArchiveAt = Date.now() + 60000;
+      const pending = collectArchivable();
+      if (pending.salesHistory.length < ARCHIVE_AUTO_MIN && pending.kitchenTickets.length < ARCHIVE_AUTO_MIN * 2) return;
+      // Mejor con la caja cerrada; si nunca la cierran, igual se hace cuando ya pesa mucho
+      if (state.cashRegister.isOpen && JSON.stringify(state).length < 900000) return;
+      archiveOldData().then(result => { if (result === "failed") nextAutoArchiveAt = Date.now() + 30 * 60000; });
+    }
+
+    async function archiveNow() {
+      if (!isAdmin()) return;
+      showToast("Archivando ventas antiguas…");
+      const result = await archiveOldData();
+      const messages = {
+        done: "Listo: las ventas antiguas quedaron archivadas y comprobadas.",
+        empty: "Todavía no hay ventas de más de 7 días para archivar.",
+        busy: "Espera unos segundos y vuelve a intentar.",
+        failed: "No se pudo archivar. No se borró nada; revisa internet y vuelve a intentar."
+      };
+      showToast(messages[result], result === "done" ? "success" : result === "failed" ? "warning" : "info", 8000);
+      render();
+    }
+
+    async function downloadArchive(room) {
+      if (!isAdmin()) return;
+      const pin = await uiPrompt("PIN del Administrador", "", {
+        title: "Descargar ventas archivadas", type: "pin", confirmText: "Descargar",
+        message: "Usa el PIN de Admin que tenías el día que se archivaron.",
+        validate: v => /^\d{4}$/.test(String(v || "")) ? "" : "Escribe los 4 números del PIN."
+      });
+      if (!pin) return;
+      try {
+        const result = await callSecureApi("login", { pin: String(pin) }, "", room);
+        callSecureApi("logout", {}, result.token, room).catch(() => {});
+        if (result.user.role !== "admin") { showToast("Ese PIN no es de Administrador.", "warning"); return; }
+        const closures = (result.state.cashClosures || []).map(c => [c.id, c.date, c.openedBy, c.closedBy, c.receiptCount, c.totalSales, c.totalExp, c.expectedCash, c.countedCash, c.diff]);
+        const rows = [...salesRows(result.state.salesHistory || []), [], ["CIERRES DE CAJA"],
+          ["Cierre", "Fecha", "Abrió", "Cerró", "Ventas", "Total", "Gastos", "Efectivo esperado", "Efectivo contado", "Diferencia"], ...closures];
+        downloadCSV(rows, `Ventas_archivadas_${room.split("-hist-")[1] || room}.csv`);
+      } catch (error) {
+        showToast(error.message || "No se pudo abrir el archivo.", "warning");
+      }
+    }
+
+    function renderSalesArchives() {
+      if (!isAdmin()) return "";
+      const archives = state.cashRegister.archives || [];
+      const day = ms => new Date(ms).toLocaleDateString("es-PE");
+      return `
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <h3 class="font-bold text-base text-white">Ventas archivadas (${archives.length})</h3>
+              <button onclick="archiveNow()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-orange-400">🗄️ Archivar ahora</button>
+            </div>
+            <p class="text-xs text-slate-400 mb-3">Las ventas de más de 7 días se guardan aparte en la nube para que el sistema siga rápido. No se borran.</p>
+            ${archives.map(a => `
+              <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl p-3 mb-2 text-xs">
+                <div class="text-slate-300"><strong class="text-white">${day(a.from)} al ${day(a.to)}</strong><div class="text-slate-400">${a.count} ventas · ${money(a.total)}</div></div>
+                <button onclick="downloadArchive('${esc(a.id)}')" class="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold">📄 Descargar</button>
+              </div>`).join("")}
+          </div>
+`;
+    }
+
     function exportSalesCSV() {
       if (!currentUser || !["admin", "caja"].includes(currentUser.role)) return;
-      const rows = [["Boleta", "Fecha", "Hora", "Mesa", "Mesero", "Cajero", "Metodo", "Cod_Operacion", "Subtotal", "Descuento", "Total", "Estado"]];
-      state.salesHistory.forEach(s => {
-        rows.push([s.id, s.date, s.time, s.tableName, s.waiterName, s.cashierName, s.method, s.opCode || "-", s.subtotal.toFixed(2), s.discount.toFixed(2), s.total.toFixed(2), s.status]);
-      });
-      const csv = rows.map(r => r.join(",")).join("\n");
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      downloadCSV(salesRows(state.salesHistory), `Historial_Ventas_ElNortenito_${new Date().toISOString().slice(0, 10)}.csv`);
+    }
+
+    function salesRows(sales) {
+      const amount = value => (Number(value) || 0).toFixed(2);
+      return [["Boleta", "Fecha", "Hora", "Mesa", "Mesero", "Cajero", "Metodo", "Cod_Operacion", "Subtotal", "Descuento", "Total", "Estado", "Productos"],
+        ...sales.map(s => [s.id, s.date, s.time, s.tableName, s.waiterName, s.cashierName, s.method, s.opCode || "-", amount(s.subtotal), amount(s.discount), amount(s.total), s.status,
+          (s.items || []).map(i => `${i.qty} x ${i.name}`).join(" / ")])];
+    }
+
+    function downloadCSV(rows, fileName) {
+      // Comillas para que una coma no corra las columnas; el apóstrofo evita que Excel ejecute un texto como fórmula
+      const cell = value => {
+        const text = String(value ?? "");
+        const safe = /^[=+@\t]/.test(text) || (/^-/.test(text) && text !== "-" && !Number.isFinite(Number(text))) ? "'" + text : text;
+        return `"${safe.replace(/"/g, '""')}"`;
+      };
+      const csv = "\ufeff" + rows.map(row => row.map(cell).join(",")).join("\r\n");
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `Historial_Ventas_ElNortenito_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+      a.download = fileName;
       a.click();
     }
 
@@ -2606,6 +2808,7 @@
                 <button onclick="pinBuffer=pinBuffer.slice(0,-1); render();" class="py-3 rounded-xl bg-slate-100 hover:bg-orange-50 text-sm font-bold text-orange-600">⌫</button>
               </div>
 
+              ${renderInstallHint()}
               <p class="border-t border-slate-200 pt-4 text-center text-xs text-slate-400">Ingresa el PIN asignado por el Administrador. No lo compartas.</p>
             </div>
           </section>
@@ -3090,6 +3293,7 @@
             `}
           </div>
 
+${renderSalesArchives()}
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
             <h3 class="font-bold text-base text-white mb-3">Bitácora de Movimientos en Tiempo Real (${state.auditLogs.length})</h3>
             <div class="space-y-1.5 max-h-64 overflow-y-auto text-xs">
@@ -3107,7 +3311,9 @@
 
     function renderAdminView() {
       const validSales = state.salesHistory.filter(s => s.status === "pagado");
-      const totalRevenue = validSales.reduce((a, b) => a + b.total, 0);
+      const archives = state.cashRegister.archives || [];
+      const totalRevenue = validSales.reduce((a, b) => a + b.total, 0) + archives.reduce((a, b) => a + (Number(b.total) || 0), 0);
+      const paidCount = validSales.length + archives.reduce((a, b) => a + (Number(b.paidCount) || 0), 0);
 
       return `
         <div class="space-y-6">
@@ -3138,7 +3344,7 @@
             </div>
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
               <div class="text-xs text-slate-400">Boletas Cobradas</div>
-              <div class="text-2xl font-black text-white mt-1">${validSales.length}</div>
+              <div class="text-2xl font-black text-white mt-1">${paidCount}</div>
             </div>
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
               <div class="text-xs text-slate-400">Mesas Activas</div>

@@ -8,7 +8,7 @@ SABOR NORTEÑITO POS v3.0 — GUÍA COMPLETA DE INSTALACIÓN Y USO
 2. SINCRONIZACIÓN ENTRE CELULARES Y PC (SUPABASE):
    - Crea un proyecto gratis en https://supabase.com
    - Ejecuta el script 'supabase_realtime.sql' en el SQL Editor.
-   - Entra como Administrador (PIN 1111) -> pestaña 'Admin / Turno' -> pega Project URL y Anon Key,
+   - Entra como Administrador (con el PIN que te asignaron) -> pestaña 'Admin / Turno' -> pega Project URL y Anon Key,
      marca la casilla de sincronización en la nube y haz clic en 'Guardar y Sincronizar'.
 
 3. GENERAR EL ARCHIVO .APK PARA CELULARES ANDROID:
