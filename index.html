@@ -624,6 +624,7 @@
         failure.data = data;
         throw failure;
       }
+      if (action === "save") announceChange(roomId);
       return data;
     }
 
@@ -806,9 +807,10 @@
     }
 
     // ===== Ritmo de consultas a la nube =====
-    // En uso: cada 5 s. Tras una hora sin movimiento: cada 20 s. Con la pantalla apagada o en otra app no se
+    // En uso: cada 5 s, o cada 10 s si los avisos al instante están conectados. Tras una hora sin movimiento: cada 20 s. Con la pantalla apagada o en otra app no se
     // consulta, salvo en el equipo que imprime. Así se cuida el límite mensual de consultas de Supabase.
     const POLL_ACTIVE_MS = 5000;
+    const POLL_CONNECTED_MS = 10000;
     const POLL_PRINTING_MS = 2000;
     const POLL_QUIET_MS = 20000;
     const POLL_QUIET_AFTER_MS = 60 * 60 * 1000;
@@ -824,7 +826,76 @@
     function pollDelayMs() {
       if (document.hidden && !isPrintingDevice()) return Infinity;
       if (isWaitingForPrint()) return POLL_PRINTING_MS;
-      return Date.now() - lastActivityAt > POLL_QUIET_AFTER_MS ? POLL_QUIET_MS : POLL_ACTIVE_MS;
+      return Date.now() - lastActivityAt > POLL_QUIET_AFTER_MS ? POLL_QUIET_MS : pingReady() ? POLL_CONNECTED_MS : POLL_ACTIVE_MS;
+    }
+
+    // ===== Avisos al instante (Supabase Realtime) =====
+    // Al guardar se manda un "hubo un cambio", sin datos; los demás equipos consultan la nube en ese momento.
+    // Si el aviso no llega, la consulta periódica de arriba trae el cambio igual.
+    let ping = null;
+    let pingRetryAt = 0;
+    let pingFailures = 0;
+    let soonTimer = 0;
+
+    function pingReady() {
+      return Boolean(ping && ping.joined && ping.socket.readyState === 1);
+    }
+
+    function closePing() {
+      const old = ping;
+      ping = null;
+      if (old) { try { old.socket.close(); } catch (error) {} }
+    }
+
+    function keepPingAlive() {
+      const room = currentUser ? state.cloudConfig.roomId : "";
+      if (ping && (ping.room !== room || Date.now() - ping.heardAt > 60000)) closePing();
+      if (!room || (document.hidden && !isPrintingDevice())) return;
+      if (ping) {
+        if (pingReady() && Date.now() - ping.beatAt > 25000) {
+          ping.beatAt = Date.now();
+          ping.socket.send(JSON.stringify({ topic: "phoenix", event: "heartbeat", payload: {}, ref: "beat" }));
+        }
+        return;
+      }
+      if (Date.now() < pingRetryAt) return;
+      pingRetryAt = Date.now() + Math.min(60000, 3000 * 2 ** pingFailures++);
+      try {
+        const socket = new WebSocket(`${SUPABASE_URL.replace(/^http/, "ws")}/realtime/v1/websocket?apikey=${encodeURIComponent(SUPABASE_PUBLISHABLE_KEY)}&vsn=1.0.0`);
+        const mine = ping = { socket, room, topic: "realtime:pos-avisos-" + room, joined: false, heardAt: Date.now(), beatAt: Date.now() };
+        socket.onopen = () => socket.send(JSON.stringify({
+          topic: mine.topic, event: "phx_join", ref: "join", join_ref: "join",
+          payload: { config: { broadcast: { self: false, ack: false }, presence: { key: "" }, private: false } }
+        }));
+        socket.onmessage = event => {
+          mine.heardAt = Date.now();
+          let message = {};
+          try { message = JSON.parse(event.data); } catch (error) { return; }
+          if (message.event === "phx_reply" && message.ref === "join") {
+            if (message.payload && message.payload.status === "ok") { mine.joined = true; pingFailures = 0; pollSoon(); }
+            else socket.close();
+          } else if (message.event === "broadcast" && message.topic === mine.topic) pollSoon();
+          else if (message.event === "phx_error" || message.event === "phx_close") socket.close();
+        };
+        socket.onclose = () => { if (ping === mine) ping = null; };
+      } catch (error) { ping = null; }
+    }
+
+    function announceChange(roomId) {
+      if (!pingReady() || ping.room !== roomId) return;
+      try { ping.socket.send(JSON.stringify({ topic: ping.topic, event: "broadcast", ref: null, payload: { type: "broadcast", event: "cambio", payload: {} } })); } catch (error) {}
+    }
+
+    // Junta los avisos seguidos en una consulta y espera si este equipo está guardando
+    function pollSoon() {
+      if (soonTimer) return;
+      soonTimer = window.setTimeout(() => {
+        soonTimer = 0;
+        if (!currentUser || (document.hidden && !isPrintingDevice())) return;
+        if (cloudPollBusy || pendingSaves > 0) { pollSoon(); return; }
+        lastPollAt = Date.now();
+        pollSecureState();
+      }, 200);
     }
 
     // Cuando se publica un cambio, cada equipo se recarga solo al quedar 2 minutos sin uso (no vuelve a pedir PIN)
@@ -858,6 +929,7 @@
     function pollTick() {
       checkVersion();
       if (newVersionReady && canReloadNow()) { newVersionReady = false; location.reload(); return; }
+      keepPingAlive();
       if (!currentUser || Date.now() - lastPollAt < pollDelayMs()) return;
       lastPollAt = Date.now();
       pollSecureState();
