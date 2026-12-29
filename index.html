@@ -1886,13 +1886,21 @@
         localStorage.setItem(PRINTED_KDS_KEY, JSON.stringify(Array.from(set).slice(-300)));
       } catch (e) {}
     }
-    function togglePrintPref(key) {
+    // En el Chrome normal cada papel abre la ventana de imprimir y espera un clic. El programa del escritorio imprime solo.
+    function isPlainBrowser() {
+      return window.matchMedia("(display-mode: browser)").matches;
+    }
+
+    async function togglePrintPref(key) {
+      if (isPlainBrowser() && !getPrintPrefs()[key] && !(await uiConfirm(
+        "Estás en el navegador normal: aquí cada papel abre una ventana y hay que tocar «Imprimir». Para que salga solo, cierra esta pestaña y abre el programa «El Nortenito POS» desde el escritorio de la laptop.",
+        { title: "Aquí no imprime solo", confirmText: "Activar igual", cancelText: "Dejar en NO" }))) return;
       const prefs = getPrintPrefs();
       prefs[key] = !prefs[key];
       try { localStorage.setItem(PRINT_PREFS_KEY, JSON.stringify(prefs)); } catch (e) {}
       if (key === "autoComanda" && prefs.autoComanda) {
         // Las comandas que ya están en pantalla no se imprimen de golpe; solo las nuevas
-        markKdsPrinted((state.kitchenTickets || []).map(t => t.id));
+        markKdsPrinted([...(state.kitchenTickets || []), ...(state.tableTransfers || []).slice(0, 100)].map(t => t.id));
       }
       // Lo que se pidió antes de activar la opción no se imprime de golpe
       if (key === "printStation" && prefs.printStation) markPrintRequestsDone(pendingPrintRequests().map(log => log.id));
@@ -2201,11 +2209,48 @@
     }
 
     function runAutoPrint() {
+      try { autoPrintTableChanges(); } catch (printError) {}
       try { autoPrintNewComandas(); } catch (printError) {}
       try { sendPrintReceipts(); printEarlyRequests(); printRequestedByPhones(); } catch (printError) {}
       try { checkPrintReceipts(); } catch (printError) {}
       publishStock();
       autoArchive();
+    }
+
+    // Papelito para Cocina cuando un pedido ya enviado cambia de mesa. Sale con las comandas (mismo interruptor).
+    function autoPrintTableChanges() {
+      if (!currentUser || !canManageKitchen() || !getPrintPrefs().autoComanda) return;
+      const printed = getPrintedKds();
+      const fresh = (state.tableTransfers || []).filter(move => move && move.id && !printed.has(move.id)
+        && Math.abs(Date.now() - Number(move.timestamp)) < PRINT_REQUEST_MAX_AGE_MS).reverse();
+      fresh.forEach(move => {
+        markKdsPrinted([move.id]);
+        const sent = (move.items || []).filter(item => item.sentToKitchen);
+        if (!sent.length) return;
+        // Si la comanda todavía no salió en papel, saldrá ya con la mesa nueva: no hace falta el papelito
+        const active = (state.kitchenTickets || []).filter(t => t.tableId === move.toTableId && t.status !== "entregado");
+        if (active.length && active.every(t => t.status === "pendiente" && !printed.has(t.id))) return;
+        queuePrint(buildTableChangeHtml(move, sent));
+      });
+    }
+
+    function buildTableChangeHtml(move, items) {
+      const line = `<div style="border-top:1px dashed #000;margin:6px 0"></div>`;
+      const time = new Date(Number(move.timestamp)).toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" });
+      return `
+        <div style="text-align:center">
+          <div style="font-size:13px">${esc(state.businessName)}</div>
+          <div style="font-size:18px;font-weight:900;letter-spacing:1px">CAMBIO DE MESA</div>
+          <div style="font-size:22px;font-weight:900;margin:6px 0">${esc(move.fromTableName)} → ${esc(move.toTableName)}</div>
+        </div>
+        ${line}
+        <div style="display:flex;justify-content:space-between"><span>Mesero:</span><span>${esc(move.waiterName)}</span></div>
+        <div style="display:flex;justify-content:space-between"><span>Hora:</span><span>${esc(time)}</span></div>
+        ${line}
+        ${items.map(i => `<div style="font-size:14px;font-weight:700;margin:3px 0">${esc(i.qty)} x ${esc(i.name)}</div>`).join("")}
+        ${line}
+        <div style="text-align:center;font-size:12px;font-weight:700">Es el mismo pedido: no preparar otra vez</div>
+      `;
     }
 
     function autoPrintNewComandas() {
@@ -3946,6 +3991,11 @@
               <span class="px-3 py-1 rounded-full bg-orange-600/20 text-orange-400 text-xs font-bold">${activeTickets.length} ${activeTickets.length === 1 ? "comanda activa" : "comandas activas"}</span>
             </div>
           </div>
+
+          ${isPlainBrowser() && (getPrintPrefs().autoComanda || getPrintPrefs().printStation) ? `
+            <div class="rounded-2xl border border-amber-500/50 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+              <b>Aquí no imprime solo.</b> Estás en el navegador normal. Pon los botones de imprimir en NO, cierra esta pestaña y abre el programa «El Nortenito POS» desde el escritorio.
+            </div>` : ""}
 
           ${activeTickets.length === 0 ? `
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center text-slate-400">
