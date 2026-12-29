@@ -1646,6 +1646,64 @@
       render();
     }
 
+    // Cobros que la nube todavía no confirma: { idVenta: promesa de true/false }
+    const confirmingSales = {};
+
+    // Si otro equipo cambió la misma mesa a la vez (p. ej. Cocina marcó "entregado"), la nube rechaza el cobro.
+    // Se vuelve a mandar la misma boleta sobre los datos nuevos, solo si la mesa sigue abierta con el mismo pedido:
+    // así nunca se cobra dos veces. Si no se puede, se avisa claro que NO quedó cobrada.
+    async function confirmSale(sale, tableId, saved) {
+      const session = posSession;
+      const sameItems = (a, b) => sameJson(...[a, b].map(items => (items || []).map(i => [i.uid, i.productId, Number(i.qty), Number(i.price), i.note || ""]).sort()));
+      const settle = async () => { while (pendingSaves > 0) await new Promise(resolve => window.setTimeout(resolve, 50)); };
+      let ok = false;
+      try { ok = await saved; } catch (error) {}
+      for (let attempt = 1; !ok && attempt <= 3; attempt++) {
+        await settle();
+        if (posSession !== session || !currentUser) return false;
+        if (state.salesHistory.some(s => s.id === sale.id)) { ok = true; break; }   // sí había llegado
+        const order = state.activeOrders[tableId];
+        if (!cloudConnected || !order || order.waiterName !== sale.waiterName || order.tableName !== sale.tableName || !sameItems(order.items, sale.items)) break;
+        sale.items = order.items.map(i => ({ ...i }));
+        state.salesHistory.unshift(sale);
+        delete state.activeOrders[tableId];
+        const table = state.tables.find(t => t.id === tableId);
+        if (table) table.status = "libre";
+        if (selectedTableId === tableId) selectedTableId = null;
+        addLog(`Cobró ${sale.id} (${sale.tableName}) por S/ ${sale.total.toFixed(2)} vía ${sale.method}`);
+        const retry = saveState();
+        render();
+        try { ok = await retry; } catch (error) {}
+      }
+      if (posSession !== session || !currentUser) return Boolean(ok);
+      if (ok) {
+        document.querySelectorAll("#toast-root .pos-toast--warning").forEach(el => {
+          if (/Otro dispositivo guardó primero/.test(el.textContent)) el.remove();
+        });
+        return true;
+      }
+      await settle();
+      const root = document.getElementById("dialog-root");
+      if (root.querySelector(`[aria-label="Ticket ${sale.id}"]`)) root.querySelector('[data-act="close"]').click();
+      document.querySelectorAll(".fx-done").forEach(el => el.remove());
+      const open = Boolean(state.activeOrders[tableId]);
+      // La nube solo acepta de meseros y caja el precio actual de la carta; el Administrador sí puede cobrar el anterior
+      const repriced = open && currentUser.role !== "admin" && state.activeOrders[tableId].items.find(i => {
+        const product = state.menu.find(p => p.id === i.productId);
+        return !product || Number(product.price) !== Number(i.price);
+      });
+      uiDialog({
+        title: `NO se cobró ${sale.tableName}`,
+        message: !cloudConnected
+          ? `Se cortó el internet y no se pudo confirmar. Cuando vuelva, mira ${sale.tableName}: si sigue ocupada, vuelve a tocar Cobrar Mesa. Si ya está libre, sí quedó cobrada.`
+          : repriced ? `El precio de ${repriced.name} cambió en la carta después de pedirlo. ${sale.tableName} sigue abierta: esta mesa la debe cobrar el Administrador.`
+          : open ? `El pedido cambió mientras cobrabas. ${sale.tableName} sigue abierta y no se registró ningún cobro. Revisa el pedido y vuelve a tocar Cobrar Mesa.`
+          : `No se registró este cobro y ${sale.tableName} ya no tiene ese pedido. Revisa con Caja si otra persona la cobró.`,
+        confirmText: "Entendido", cancelText: false
+      });
+      return false;
+    }
+
     function processPayment() {
       if (!canChargeOrders()) {
         alert("Tu perfil no tiene permiso para confirmar cobros.");
@@ -1704,8 +1762,9 @@
       if (selectedTableId === checkoutModal.tableId) selectedTableId = null;
 
       addLog(`Cobró ${sale.id} (${sale.tableName}) por S/ ${total.toFixed(2)} vía ${sale.method}`);
+      const paidTableId = checkoutModal.tableId;
       checkoutModal = null;
-      saveState();
+      confirmingSales[sale.id] = confirmSale(sale, paidTableId, saveState()).finally(() => { delete confirmingSales[sale.id]; });
       render();
       showToast(`${sale.tableName} cobrada: ${money(total)} (${sale.method}).`, "success");
       showSaleTicket(sale);
@@ -1781,6 +1840,15 @@
       announceChange(state.cloudConfig.roomId, "imprimir", { id: log.id, kind, targetId, check: printCheck(kind, targetId) });
       let confirmed = false;
       try { confirmed = await saveState(); } catch (error) {}
+      // El cobro de este ticket se está volviendo a mandar: se espera y se pide otra vez la impresión
+      if (!confirmed && confirmingSales[targetId]) {
+        if (!(await confirmingSales[targetId])) { delete remotePrints[key]; refreshPrintButtons(); return; }
+        if (request.status !== "done" && !state.auditLogs.some(entry => entry.id === log.id)) {
+          state.auditLogs.unshift(log);
+          announceChange(state.cloudConfig.roomId, "imprimir", { id: log.id, kind, targetId, check: printCheck(kind, targetId) });
+          try { confirmed = await saveState(); } catch (error) {}
+        }
+      }
       if (request.status === "done") return;
       request.at = Date.now();
       if (!confirmed) finishRemotePrint(request, "fail", `No se envió ${label}. Revisa tu internet y vuelve a tocar imprimir.`);
