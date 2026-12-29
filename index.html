@@ -598,7 +598,7 @@
         enabled: true,
         url: SUPABASE_URL,
         anonKey: SUPABASE_PUBLISHABLE_KEY,
-        roomId: "sabor-nortenito-principal",
+        roomId: "nortenito",
         lastSync: ""
       },
       users: [
@@ -681,6 +681,12 @@
       return next;
     }
 
+    // Código del local. La nube no acepta la ñ: en pantalla se ve y se escribe "norteñito", por dentro es "nortenito".
+    // Los equipos que guardaban un código anterior pasan solos al nuevo.
+    const OLD_ROOMS = ["prueba-nortenito-3-equipos", "sabor-nortenito-principal"];
+    const cleanRoom = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+    const roomLabel = room => room === "nortenito" ? "norteñito" : room;
+
     function loadState() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
@@ -688,6 +694,7 @@
         const parsed = JSON.parse(raw);
         const next = normalizeState(parsed);
         next.businessName = parsed.businessName === "SABOR NORTEÑITO" ? DEFAULT_STATE.businessName : (parsed.businessName || DEFAULT_STATE.businessName);
+        if (OLD_ROOMS.includes(next.cloudConfig.roomId)) next.cloudConfig.roomId = DEFAULT_STATE.cloudConfig.roomId;
         return next;
       } catch (e) {
         return JSON.parse(JSON.stringify(DEFAULT_STATE));
@@ -1273,7 +1280,7 @@
     }
 
     function setLoginRoom(value) {
-      const room = String(value || "").trim().toLowerCase();
+      const room = cleanRoom(value);
       if (!/^[a-z0-9][a-z0-9_-]{0,79}$/.test(room)) return;
       state.cloudConfig.roomId = room;
       persistLocalState();
@@ -1282,12 +1289,12 @@
     async function cloneProductionRoom() {
       if (!isAdmin()) return;
       const input = document.getElementById("new-room-id-input");
-      const roomId = String(input && input.value || "").trim().toLowerCase();
+      const roomId = cleanRoom(input && input.value);
       if (!/^[a-z0-9][a-z0-9_-]{2,79}$/.test(roomId)) {
         alert("Escribe un código de 3 a 80 caracteres: letras minúsculas, números, guion o guion bajo.");
         return;
       }
-      if (!(await uiConfirm("Se abrirá la sala " + roomId + " con carta, personal y configuración copiados, pero sin ventas, pedidos ni caja de prueba.", { title: "Crear sala limpia", confirmText: "Crear sala" }))) return;
+      if (!(await uiConfirm("Se abrirá la sala " + roomLabel(roomId) + " con carta, personal y configuración copiados, pero sin ventas, pedidos ni caja de prueba.", { title: "Crear sala limpia", confirmText: "Crear sala" }))) return;
       try {
         const soldHere = soldStock().units;
         const result = await callSecureApi("clone_room", { targetRoomId: roomId });
@@ -1304,7 +1311,7 @@
           saveState();
         }
         persistLocalState();
-        alert("Sala nueva lista: " + roomId + ". Ingresa ese mismo código en cada celular y computadora del restaurante.");
+        alert("Sala nueva lista: " + roomLabel(roomId) + ". Ingresa ese mismo código en cada celular y computadora del restaurante.");
         render();
       } catch (error) {
         alert(error.message);
@@ -3616,7 +3623,7 @@
                     ${state.shiftActive ? "● Jornada Activa" : "● Jornada Cerrada"}
                   </span>
                   <span class="block text-[10px] mt-1 ${cloudConnected ? "text-emerald-400" : "text-amber-300"}">${cloudConnected ? "● Nube conectada" : "● Reconectando nube"}</span>
-                  <span class="block text-[10px] text-slate-500 mt-1">Sala: ${state.cloudConfig.roomId}</span>
+                  <span class="block text-[10px] text-slate-500 mt-1">Sala: ${roomLabel(state.cloudConfig.roomId)}</span>
                 </div>
               </div>
 
@@ -3647,7 +3654,7 @@
                     ${state.shiftActive ? "● Turno Activo" : "● Turno Cortado"} · ${currentUser.role.toUpperCase()}
                   </div>
                   <div class="text-[10px] ${cloudConnected ? "text-emerald-400" : "text-amber-300"}">${cloudConnected ? "● En línea" : "● Reconectando"}</div>
-                  <div class="text-[10px] text-slate-400">Sala: ${state.cloudConfig.roomId}</div>
+                  <div class="text-[10px] text-slate-400">Sala: ${roomLabel(state.cloudConfig.roomId)}</div>
                 </div>
               </div>
               <button onclick="logout()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-red-400 font-semibold">Salir</button>
@@ -3744,7 +3751,7 @@
 
               <label class="block mb-4 text-left">
                 <span class="block text-xs font-semibold text-slate-600 mb-1">Código del local</span>
-                <input id="login-room-code" type="text" maxlength="80" value="${state.cloudConfig.roomId}" oninput="setLoginRoom(this.value)" autocapitalize="none" autocomplete="off" class="w-full px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-800" />
+                <input id="login-room-code" type="text" maxlength="80" value="${roomLabel(state.cloudConfig.roomId)}" oninput="setLoginRoom(this.value)" autocapitalize="none" autocomplete="off" class="w-full px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-800" />
               </label>
               <div class="bg-white border border-slate-200 rounded-2xl p-4 text-center mb-4 shadow-sm">
                 <div class="text-xs text-slate-500 mb-3">${loginBusy ? "Validando acceso seguro..." : "PIN de 4 dígitos"}</div>
@@ -4356,7 +4363,7 @@ ${renderSalesArchives()}
               </span>
             </div>
             <div class="rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs text-slate-300">
-              Sala actual: <strong class="text-white">${state.cloudConfig.roomId}</strong>
+              Sala actual: <strong class="text-white">${roomLabel(state.cloudConfig.roomId)}</strong>
               <span class="block text-slate-500 mt-1">Última actualización: ${state.cloudConfig.lastSync || "sesión activa"}</span>
             </div>
             <div class="border-t border-slate-800 pt-3 space-y-2">
