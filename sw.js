@@ -1,7 +1,7 @@
 // Permite instalar el POS como app y abrirlo aunque internet falle un momento.
 // Siempre intenta primero la versión más nueva. Los datos (Supabase) nunca pasan por aquí.
-const CACHE = "nortenito-app-v2";
-const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable.png", "/apple-icon.png"];
+const CACHE = "nortenito-app-v3";
+const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable.png", "/apple-icon.png", "/fotos/logo.jpg", "/fotos/fondo.jpg"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));

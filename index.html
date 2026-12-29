@@ -2702,8 +2702,14 @@
       render();
     }
 
+    // Una foto puede ir dentro de los datos (recién elegida) o ser un archivo de esta página en /fotos/,
+    // que se descarga una sola vez y no viaja con cada pedido.
+    function isSafePhoto(value) {
+      return typeof value === "string" && (/^data:image\/(jpeg|png|webp);base64,/.test(value) || /^\/fotos\/[a-z0-9-]+\.(jpg|png|webp)$/.test(value));
+    }
+
     function renderBrandMark(className) {
-      const safeLogo = typeof state.logoDataUrl === "string" && /^data:image\/(jpeg|png|webp);base64,/.test(state.logoDataUrl);
+      const safeLogo = isSafePhoto(state.logoDataUrl);
       return safeLogo
         ? `<img src="${state.logoDataUrl}" alt="Logo ${state.businessName}" class="${className} object-cover rounded-xl" />`
         : `<div class="${className} rounded-xl overflow-hidden">${document.querySelector("#splash svg")?.outerHTML || "EN"}</div>`;
@@ -3699,7 +3705,7 @@
 
     function renderLoginScreen() {
       const now = formatColombiaDateTime();
-      const safeBackground = typeof state.loginBackgroundDataUrl === "string" && /^data:image\/(jpeg|png|webp);base64,/.test(state.loginBackgroundDataUrl)
+      const safeBackground = isSafePhoto(state.loginBackgroundDataUrl)
         ? state.loginBackgroundDataUrl
         : "";
       const heroBackground = safeBackground
@@ -4332,7 +4338,7 @@ ${renderSalesArchives()}
               ${state.logoDataUrl ? `<button onclick="clearBusinessLogo()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200">Quitar foto</button>` : ""}
             </div>
             <div class="border-t border-slate-800 pt-3 flex flex-wrap items-center gap-3">
-              <div class="w-28 h-16 rounded-xl border border-slate-700 bg-slate-950 bg-cover bg-center flex items-center justify-center text-[10px] text-slate-400" style='${state.loginBackgroundDataUrl && /^data:image\/(jpeg|png|webp);base64,/.test(state.loginBackgroundDataUrl) ? `background-image:linear-gradient(rgba(10,15,30,.25),rgba(10,15,30,.55)),url("${state.loginBackgroundDataUrl}")` : "background-image:linear-gradient(145deg,#65352f,#0b1120)"}'>Vista previa</div>
+              <div class="w-28 h-16 rounded-xl border border-slate-700 bg-slate-950 bg-cover bg-center flex items-center justify-center text-[10px] text-slate-400" style='${isSafePhoto(state.loginBackgroundDataUrl) ? `background-image:linear-gradient(rgba(10,15,30,.25),rgba(10,15,30,.55)),url("${state.loginBackgroundDataUrl}")` : "background-image:linear-gradient(145deg,#65352f,#0b1120)"}'>Vista previa</div>
               <div class="flex-1 min-w-[180px]"><div class="text-sm font-semibold text-white">Foto de fondo del ingreso</div><div class="text-xs text-slate-400">Se muestra detrás de la hora y se sincroniza con los dispositivos.</div></div>
               <label class="cursor-pointer px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-100">${state.loginBackgroundDataUrl ? "Cambiar fondo" : "Elegir fondo"}<input type="file" accept="image/*" class="hidden" onchange="handleLoginBackgroundUpload(this)" /></label>
               ${state.loginBackgroundDataUrl ? `<button onclick="clearLoginBackground()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-300">Quitar</button>` : ""}
