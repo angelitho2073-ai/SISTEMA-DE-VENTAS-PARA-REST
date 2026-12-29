@@ -1123,9 +1123,18 @@
     let lastActivityAt = Date.now();
     let lastTouchAt = Date.now();
 
+    // La laptop de la ticketera imprime con cualquier usuario que haya entrado, no solo Administrador o Cocina.
+    // En un celular se mantiene como antes: solo si entró Administrador o Cocina.
+    function printsComandasHere() {
+      return Boolean(currentUser && getPrintPrefs().autoComanda && (canManageKitchen() || !window.matchMedia("(pointer: coarse)").matches));
+    }
+
+    function printsForPhonesHere() {
+      return Boolean(currentUser && getPrintPrefs().printStation && (isAdmin() || !window.matchMedia("(pointer: coarse)").matches));
+    }
+
     function isPrintingDevice() {
-      const prefs = getPrintPrefs();
-      return Boolean((prefs.autoComanda && canManageKitchen()) || (prefs.printStation && isAdmin()));
+      return printsComandasHere() || printsForPhonesHere();
     }
 
     function pollDelayMs() {
@@ -1213,14 +1222,17 @@
     function pollSoon() {
       if (soonTimer) return;
       if (!soonSince) soonSince = Date.now();
-      soonTimer = window.setTimeout(() => {
-        soonTimer = 0;
-        if (!currentUser || (document.hidden && !isPrintingDevice())) { soonSince = 0; return; }
-        if (cloudPollBusy || pendingSaves > 0 || shouldLetOthersSave()) { pollSoon(); return; }
-        soonSince = 0;
-        lastPollAt = Date.now();
-        pollSecureState();
-      }, 80);
+      soonTimer = window.setTimeout(runSoonPoll, 80);
+    }
+
+    function runSoonPoll() {
+      window.clearTimeout(soonTimer);
+      soonTimer = 0;
+      if (!currentUser || (document.hidden && !isPrintingDevice())) { soonSince = 0; return; }
+      if (cloudPollBusy || pendingSaves > 0 || shouldLetOthersSave()) { pollSoon(); return; }
+      soonSince = 0;
+      lastPollAt = Date.now();
+      pollSecureState();
     }
 
     // Cuando se publica un cambio, cada equipo se recarga solo al quedar 2 minutos sin uso (no vuelve a pedir PIN)
@@ -1255,6 +1267,10 @@
       checkVersion();
       if (newVersionReady && canReloadNow()) { newVersionReady = false; location.reload(); return; }
       keepPingAlive();
+      // Con la ventana tapada o minimizada Chrome demora hasta un minuto los temporizadores normales; este reloj no
+      if (soonTimer && Date.now() - soonSince > 1000) runSoonPoll();
+      if (printQueueBusy && Date.now() - printQueueAt > 2500) runPrintQueue();
+      printAfterOwnSave();
       if (!currentUser || Date.now() - lastPollAt < pollDelayMs()) return;
       lastPollAt = Date.now();
       pollSecureState();
@@ -2017,7 +2033,8 @@
     }
 
     function reportPrinted(id, ok) {
-      receiptsToSend[id] = { ok, at: Date.now() };
+      // Solo el Administrador puede guardar el recibo; con otro usuario basta el aviso al instante
+      if (isAdmin()) receiptsToSend[id] = { ok, at: Date.now() };
       if (ok) announceChange(state.cloudConfig.roomId, "impreso", { id });
       sendPrintReceipts();
     }
@@ -2045,7 +2062,8 @@
     const EARLY_PRINT_WAIT_MS = 30000;
     const earlyPrints = new Map();      // laptop: pedidos directos esperando sus datos
     const earlyPrinted = new Map();     // laptop: ya impresos así (código del pedido -> hora)
-    const earlyTargets = new Set();     // laptop: cada papel sale una sola vez por este camino
+    const earlyTargets = new Map();     // laptop: cada papel sale una sola vez por este camino (papel -> hora)
+    const EARLY_REPEAT_MS = 15000;
 
     // Una precuenta puede cambiar: solo sale directo si la laptop ya tiene los mismos platos que el celular
     function printCheck(kind, targetId) {
@@ -2065,23 +2083,25 @@
     }
 
     function receiveEarlyPrint(note) {
-      if (!isAdmin() || !getPrintPrefs().printStation || !note || earlyPrints.size >= 20) return;
+      if (!printsForPhonesHere() || !note || earlyPrints.size >= 20) return;
       if (![note.id, note.kind, note.targetId].every(value => typeof value === "string" && value && value.length < 80)) return;
       earlyPrints.set(note.id, { kind: note.kind, targetId: note.targetId, check: String(note.check || ""), at: Date.now() });
       printEarlyRequests();
     }
 
     function printEarlyRequests() {
-      if (!isAdmin() || !getPrintPrefs().printStation) return;
+      if (!printsForPhonesHere()) return;
       const done = getDonePrintRequests();
       earlyPrints.forEach((request, id) => {
         const target = `${request.kind}:${request.targetId}:${request.check}`;
-        if (done.has(id) || earlyTargets.has(target) || Date.now() - request.at > EARLY_PRINT_WAIT_MS) { earlyPrints.delete(id); return; }
+        // El Administrador reimprime por la bitácora; los demás no la reciben y repiten por aquí, con una pausa
+        const repeated = earlyTargets.has(target) && (isAdmin() || Date.now() - earlyTargets.get(target) < EARLY_REPEAT_MS);
+        if (done.has(id) || repeated || Date.now() - request.at > EARLY_PRINT_WAIT_MS) { earlyPrints.delete(id); return; }
         if (!isRecentTarget(request) || printCheck(request.kind, request.targetId) !== request.check) return;
         const html = buildRequestedHtml(request);
         if (!html) return;
         earlyPrints.delete(id);
-        earlyTargets.add(target);
+        earlyTargets.set(target, Date.now());
         markPrintRequestsDone([id]);
         earlyPrinted.set(id, Date.now());
         queuePrint(html, () => reportPrinted(id, true));
@@ -2131,11 +2151,15 @@
     // Una impresión a la vez: cada papel sale con su propio largo
     const printQueue = [];
     let printQueueBusy = false;
+    let printQueueAt = 0;
+    let printQueueTimer = 0;
     function queuePrint(html, onPrinted) {
       printQueue.push({ html, onPrinted });
       if (!printQueueBusy) runPrintQueue();
     }
     function runPrintQueue() {
+      window.clearTimeout(printQueueTimer);
+      printQueueAt = Date.now();
       if (!printQueue.length) { printQueueBusy = false; return; }
       printQueueBusy = true;
       const job = printQueue.shift();
@@ -2143,7 +2167,7 @@
         const printed = printHtml(job.html, "ticket");
         if (printed && job.onPrinted) job.onPrinted();
       }
-      finally { window.setTimeout(runPrintQueue, 1200); }
+      finally { printQueueAt = Date.now(); printQueueTimer = window.setTimeout(runPrintQueue, 1200); }
     }
 
     function buildKitchenTicketHtml(t) {
@@ -2202,6 +2226,16 @@
     }
 
     let autoPrintBusy = false;
+    let printCheckedVersion = "";
+
+    // Un pedido hecho en la misma laptop no trae aviso de otro equipo: se revisa apenas la nube lo confirma
+    function printAfterOwnSave() {
+      if (pendingSaves > 0 || cloudPollBusy || !remoteUpdatedAt || remoteUpdatedAt === printCheckedVersion || !printsComandasHere()) return;
+      printCheckedVersion = remoteUpdatedAt;
+      try { autoPrintTableChanges(); } catch (printError) {}
+      try { autoPrintNewComandas(); } catch (printError) {}
+    }
+
     // Al entrar (PIN o sesión recuperada) imprime las comandas pendientes que llegaron con la ventana cerrada.
     // Las ya impresas en este equipo no se repiten.
     function scheduleAutoPrintPending() {
@@ -2219,7 +2253,7 @@
 
     // Papelito para Cocina cuando un pedido ya enviado cambia de mesa. Sale con las comandas (mismo interruptor).
     function autoPrintTableChanges() {
-      if (!currentUser || !canManageKitchen() || !getPrintPrefs().autoComanda) return;
+      if (!printsComandasHere()) return;
       const printed = getPrintedKds();
       const fresh = (state.tableTransfers || []).filter(move => move && move.id && !printed.has(move.id)
         && Math.abs(Date.now() - Number(move.timestamp)) < PRINT_REQUEST_MAX_AGE_MS).reverse();
@@ -2254,7 +2288,7 @@
     }
 
     function autoPrintNewComandas() {
-      if (autoPrintBusy || !currentUser || !canManageKitchen() || !getPrintPrefs().autoComanda) return;
+      if (autoPrintBusy || !printsComandasHere()) return;
       const printed = getPrintedKds();
       const fresh = (state.kitchenTickets || []).filter(t => t.status === "pendiente" && !printed.has(t.id))
         .sort((a, b) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0));
@@ -2573,8 +2607,172 @@
       state.cashRegister.expenses = [];
       state.cashRegister.lastClosedAtMs = closedAtMs;
       addLog(`Realizó cierre/arqueo de caja ${closure.id} (Diferencia: S/ ${closure.diff.toFixed(2)})`);
-      saveState();
+      const saving = saveState();
       render();
+      let saved = false;
+      try { saved = await saving; } catch (error) {}
+      if (!saved || !currentUser) return;
+      if (await uiConfirm(`Ventas del turno: ${money(closure.totalSales)}.\nEfectivo contado: ${money(closure.countedCash)}. Diferencia: ${money(closure.diff)}.\n¿Quieres guardar el reporte en PDF?`,
+        { title: "Caja cerrada", confirmText: "Descargar PDF", cancelText: "Ahora no" })) downloadClosurePdf(closure);
+    }
+
+    function downloadCashClosurePdf(closureId) {
+      const closure = state.cashClosures.find(c => c.id === closureId);
+      if (closure) downloadClosurePdf(closure);
+    }
+
+    function downloadClosurePdf(closure) {
+      try {
+        const day = new Date(Number(closure.closedAtMs) || Date.now());
+        const stamp = [day.getFullYear(), day.getMonth() + 1, day.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+        const link = document.createElement("a");
+        const url = URL.createObjectURL(new Blob([buildClosurePdf(closure)], { type: "application/pdf" }));
+        link.href = url;
+        link.download = `Cierre_de_caja_${stamp}_${closure.id}.pdf`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+        showToast("Reporte en PDF guardado en Descargas.", "success");
+      } catch (error) {
+        showToast("No se pudo crear el PDF. Intenta de nuevo desde Caja, en «Reportes de cierres anteriores».", "warning");
+      }
+    }
+
+    // ===== PDF propio (A4), sin librerías ni internet =====
+    // Anchos de la letra Helvetica, del espacio (32) a la virgulilla (126)
+    const PDF_WIDTHS = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+
+    function pdfText(value) {
+      return String(value ?? "").normalize("NFC")
+        .replace(/[\s\u00a0\u202f\u2009]+/g, " ").replace(/[\u2013\u2014\u2212]/g, "-")
+        .replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\u2026/g, "...").replace(/\u2192/g, ">")
+        .replace(/[^\x20-\x7e\u00a1-\u00ff]/g, "").trim();
+    }
+
+    function pdfWidth(text, size, bold) {
+      let units = 0;
+      for (const char of text.normalize("NFD")) {
+        const code = char.charCodeAt(0);
+        if (code < 0x300 || code > 0x36f) units += PDF_WIDTHS[code - 32] || 556;
+      }
+      return units * size / 1000 * (bold ? 1.06 : 1);
+    }
+
+    function pdfWrap(value, width, size, bold) {
+      const lines = [];
+      let line = "";
+      pdfText(value).split(" ").forEach(word => {
+        while (pdfWidth(word, size, bold) > width) {   // una palabra más ancha que la columna se parte
+          let cut = word.length - 1;
+          while (cut > 1 && pdfWidth(word.slice(0, cut), size, bold) > width) cut--;
+          if (line) { lines.push(line); line = ""; }
+          lines.push(word.slice(0, cut));
+          word = word.slice(cut);
+        }
+        const joined = line ? line + " " + word : word;
+        if (line && pdfWidth(joined, size, bold) > width) { lines.push(line); line = word; } else line = joined;
+      });
+      if (line || !lines.length) lines.push(line);
+      return lines;
+    }
+
+    function buildClosurePdf(closure) {
+      const LEFT = 48, RIGHT = 547, WIDTH = RIGHT - LEFT, TOP = 794, BOTTOM = 60;
+      const pages = [];
+      let out = null, y = 0;
+      const newPage = () => { out = []; pages.push(out); y = TOP; };
+      const need = height => { if (y - height < BOTTOM) newPage(); };
+      const put = (text, x, atY, size, bold) => out.push(`BT /${bold ? "F2" : "F1"} ${size} Tf ${x.toFixed(2)} ${atY.toFixed(2)} Td (${text.replace(/[\\()]/g, "\\$&")}) Tj ET`);
+      const rule = (gray, thick) => out.push(`${gray} G ${thick} w ${LEFT} ${y.toFixed(2)} m ${RIGHT} ${y.toFixed(2)} l S`);
+      const paragraph = (value, size = 9.5, bold = false, indent = 0, center = false) => pdfWrap(value, WIDTH - indent, size, bold).forEach(text => {
+        need(size * 1.4);
+        y -= size * 1.4;
+        put(text, center ? LEFT + (WIDTH - pdfWidth(text, size, bold)) / 2 : LEFT + indent, y, size, bold);
+      });
+      const heading = title => { need(62); y -= 12; paragraph(title, 12.5, true); y -= 5; rule(0.55, 0.8); y -= 2; };
+      // Columnas: [texto, inicio, ancho, "r" si va a la derecha]
+      const row = (cells, bold = false, size = 9.5) => {
+        const wrapped = cells.map(([value, x, width]) => [pdfWrap(value, width, size, bold), x, width]);
+        const lines = Math.max(...wrapped.map(cell => cell[0].length));
+        need(lines * size * 1.3 + 4);
+        y -= 2;
+        for (let i = 0; i < lines; i++) {
+          y -= size * 1.3;
+          wrapped.forEach(([texts, x, width], index) => {
+            if (texts[i]) put(texts[i], LEFT + x + (cells[index][3] === "r" ? width - pdfWidth(texts[i], size, bold && !/\d$/.test(texts[i])) : 0), y, size, bold);
+          });
+        }
+        y -= 2;
+      };
+      const table = (columns, rows, empty) => {
+        const line = (values, bold) => row(columns.map((column, index) => [values[index], column[1], column[2], column[3]]), bold);
+        if (!rows.length) { paragraph(empty); return; }
+        line(columns.map(column => column[0]), true);
+        y -= 2; rule(0.8, 0.5);
+        rows.forEach(values => line(values, false));
+      };
+      const pair = (label, value, bold) => row([[label, 0, 300], [value, 300, WIDTH - 300, "r"]], bold, bold ? 10.5 : 9.5);
+      const cash = value => { const n = Number(value) || 0; return (n < 0 ? "-" : "") + "S/ " + Math.abs(n).toFixed(2); };
+      const list = value => Array.isArray(value) ? value : [];
+
+      newPage();
+      paragraph(state.businessName, 18, true, 0, true);
+      paragraph("Reporte de cierre de caja", 12, false, 0, true);
+      y -= 8;
+      pair("Código", closure.id);
+      pair("Apertura", `${closure.openedAt || "-"} (${closure.openedBy || "-"})`);
+      pair("Cierre", `${closure.date || "-"} (${closure.closedBy || "-"})`);
+      heading(`Ventas (${Number(closure.receiptCount) || 0} ${Number(closure.receiptCount) === 1 ? "comprobante" : "comprobantes"})`);
+      table([["Medio de pago", 0, 260], ["Cantidad", 270, 80, "r"], ["Total", 360, WIDTH - 360, "r"]],
+        list(closure.paymentBreakdown).filter(p => p.count).map(p => [p.method, p.count, cash(p.total)]), "Sin ventas en este turno.");
+      pair("TOTAL VENDIDO", cash(closure.totalSales), true);
+      heading("Arqueo de efectivo");
+      pair("Fondo inicial", cash(closure.openingCash));
+      pair("Ventas en efectivo", cash(closure.totalCash));
+      pair("Gastos", cash(-(Number(closure.totalExp) || 0)));
+      pair("Efectivo esperado", cash(closure.expectedCash), true);
+      pair("Efectivo contado", cash(closure.countedCash), true);
+      const diff = Math.round((Number(closure.diff) || 0) * 100) / 100;
+      pair(diff > 0 ? "Diferencia (sobra)" : diff < 0 ? "Diferencia (falta)" : "Diferencia", cash(diff), true);
+      heading(`Gastos (${list(closure.expenses).length})`);
+      table([["Hora", 0, 62], ["Categoría", 70, 110], ["Concepto", 188, 140], ["Registró", 336, 90], ["Importe", 430, WIDTH - 430, "r"]],
+        list(closure.expenses).map(e => [e.time || "-", e.category || "Otros", e.desc || "Gasto", e.user || "-", cash(e.amount)]), "Sin gastos.");
+      if (list(closure.expenses).length) pair("TOTAL GASTOS", cash(closure.totalExp), true);
+      heading("Productos vendidos");
+      table([["Producto", 0, 300], ["Cantidad", 310, 60, "r"], ["Total", 380, WIDTH - 380, "r"]],
+        list(closure.itemSummary).map(i => [i.name, i.qty, cash(i.total)]), "Sin ventas.");
+      heading("Detalle de cada venta");
+      if (!list(closure.sales).length) paragraph("Sin ventas registradas.");
+      list(closure.sales).forEach(sale => {
+        need(58);
+        row([[`${sale.tableName || ""} · ${sale.time || ""} · ${sale.id}`, 0, 380], [cash(sale.total), 390, WIDTH - 390, "r"]], true);
+        paragraph(`Mesero: ${sale.waiterName || "-"} · Cobró: ${sale.cashierName || "-"} · Pago: ${sale.method || "-"}${sale.methodDetail ? ` (${sale.methodDetail})` : ""}${sale.opCode ? ` · Op: ${sale.opCode}` : ""}`, 8.5);
+        list(sale.items).forEach(i => row([[`${i.qty} x ${i.name}${i.note ? ` (${i.note})` : ""}`, 10, 370], [cash((Number(i.qty) || 0) * (Number(i.price) || 0)), 390, WIDTH - 390, "r"]], false, 8.5));
+        if (Number(sale.discount) > 0) row([["Descuento", 10, 370], [cash(-Number(sale.discount)), 390, WIDTH - 390, "r"]], false, 8.5);
+        y -= 5; rule(0.85, 0.5); y -= 3;
+      });
+      pages.forEach((page, index) => {
+        out = page;
+        const text = `Página ${index + 1} de ${pages.length}`;
+        put(text, RIGHT - pdfWidth(text, 8), 34, 8);
+        put(pdfText(`${state.businessName} · ${closure.id}`), LEFT, 34, 8);
+      });
+
+      const kids = pages.map((page, index) => `${5 + index * 2} 0 R`).join(" ");
+      const font = name => `<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`;
+      const objects = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`, font("Helvetica"), font("Helvetica-Bold")];
+      pages.forEach((page, index) => {
+        const body = page.join("\n");
+        objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${6 + index * 2} 0 R >>`,
+          `<< /Length ${body.length} >>\nstream\n${body}\nendstream`);
+      });
+      let file = "%PDF-1.4\n";
+      const offsets = objects.map((object, index) => { const at = file.length; file += `${index + 1} 0 obj\n${object}\nendobj\n`; return at; });
+      const xref = file.length;
+      file += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map(at => String(at).padStart(10, "0") + " 00000 n \n").join("")}`
+        + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+      return Uint8Array.from(file, char => char.charCodeAt(0));   // todo el texto ya es de un byte por letra
     }
 
     function printCashClosureReport(closureId) {
@@ -3819,6 +4017,7 @@
                 <button onclick="pinBuffer=pinBuffer.slice(0,-1); render();" class="py-3 rounded-xl bg-slate-100 hover:bg-orange-50 text-sm font-bold text-orange-600">⌫</button>
               </div>
 
+              ${getPrintPrefs().autoComanda || getPrintPrefs().printStation ? `<p class="mb-4 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs font-semibold text-amber-800">🖨️ Este equipo imprime las comandas. Entra con un PIN para que salgan: en esta pantalla no se imprime.</p>` : ""}
               ${renderInstallHint()}
               <p class="border-t border-slate-200 pt-4 text-center text-xs text-slate-400">Ingresa el PIN asignado por el Administrador. No lo compartas.</p>
             </div>
@@ -4135,7 +4334,10 @@
             ${state.cashClosures.length ? `<div class="space-y-2">${state.cashClosures.slice(0, 15).map(closure => `
               <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs">
                 <div><strong class="text-white">${esc(closure.id)}</strong> · ${closure.date || ""}<div class="text-slate-400">${closure.receiptCount || 0} ventas · Total S/ ${(Number(closure.totalSales) || 0).toFixed(2)} · Efectivo contado S/ ${(Number(closure.countedCash) || 0).toFixed(2)}</div></div>
-                <button onclick="printCashClosureReport('${esc(closure.id)}')" class="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold">Imprimir reporte</button>
+                <div class="flex flex-wrap gap-2">
+                  <button onclick="downloadCashClosurePdf('${esc(closure.id)}')" class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold">Descargar PDF</button>
+                  <button onclick="printCashClosureReport('${esc(closure.id)}')" class="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold">Imprimir reporte</button>
+                </div>
               </div>`).join("")}</div>` : `<div class="text-sm text-slate-500">Los cierres aparecerán aquí con su reporte detallado.</div>`}
           </div>
         </div>
