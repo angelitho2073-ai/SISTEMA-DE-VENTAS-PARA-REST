@@ -1198,6 +1198,7 @@
       }
       if (!(await uiConfirm("Se abrirá la sala " + roomId + " con carta, personal y configuración copiados, pero sin ventas, pedidos ni caja de prueba.", { title: "Crear sala limpia", confirmText: "Crear sala" }))) return;
       try {
+        const soldHere = soldStock().units;
         const result = await callSecureApi("clone_room", { targetRoomId: roomId });
         posSession = result.token;
         try { sessionStorage.setItem(SESSION_KEY, posSession); } catch (error) {}
@@ -1206,6 +1207,11 @@
         currentUser = result.user;
         lastSyncedState = JSON.parse(JSON.stringify(result.state));
         cloudConnected = true;
+        // La sala nueva empieza sin ventas: el inventario arranca con lo que de verdad queda
+        if (state.menu.some(p => p.stock)) {
+          state.menu.forEach(p => { if (p.stock) p.stock = { total: p.stock.total - (soldHere[p.id] || 0), sold: 0, at: 0 }; });
+          saveState();
+        }
         persistLocalState();
         alert("Sala nueva lista: " + roomId + ". Ingresa ese mismo código en cada celular y computadora del restaurante.");
         render();
@@ -1444,7 +1450,7 @@
     function addItemToOrder(productId) {
       if (!selectedTableId) return;
       const prod = state.menu.find(p => p.id === productId);
-      if (!prod || !prod.available) return;
+      if (!prod || !prod.available || drinkRunOut(productId)) return;
       const order = state.activeOrders[selectedTableId];
       const existing = order.items.find(i => i.productId === productId && !i.sentToKitchen && (i.note || "") === "");
       if (existing) {
@@ -1479,6 +1485,7 @@
         showToast("Para liberar una mesa sin enviar, usa «Cancelar borrador». Así queda registrado y no se confunde con un cobro.", "warning");
         return;
       }
+      if (delta > 0 && drinkRunOut(order.items[idx].productId)) return;
       order.items[idx].qty += delta;
       if (order.items[idx].qty <= 0) {
         order.items.splice(idx, 1);
@@ -2031,6 +2038,7 @@
       try { autoPrintNewComandas(); } catch (printError) {}
       try { sendPrintReceipts(); printEarlyRequests(); printRequestedByPhones(); } catch (printError) {}
       try { checkPrintReceipts(); } catch (printError) {}
+      publishStock();
       autoArchive();
     }
 
@@ -2690,6 +2698,167 @@
       render();
     }
 
+    // ===== Inventario de bebidas =====
+    // Cada bebida guarda en la carta stock = { total, sold, at }. No se resta "a mano": lo que queda se calcula
+    // (total - vendidas - pedidas en mesas abiertas), así dos equipos a la vez no se pisan y anular devuelve.
+    // Los meseros no reciben las ventas de otros: usan "sold", que publica la laptop que imprime, más sus propios
+    // cobros posteriores a "at" (la última venta que la laptop ya contó).
+    const LOW_STOCK = 10;
+    let stockPublishAt = 0;
+
+    function isDrink(product) {
+      return Boolean(product.stock) || /[bv]e[bv]id|cerve[zs]|gaseo|refresc|jugo|chicha|agua(?!d)|trago|c[oó]ctel|licor|vino|limonad/i.test(product.category || "");
+    }
+
+    function countUnits(orders) {
+      const units = {};
+      orders.forEach(order => ((order && order.items) || []).forEach(item => {
+        units[item.productId] = (units[item.productId] || 0) + (Number(item.qty) || 0);
+      }));
+      return units;
+    }
+
+    // Unidades vendidas de cada producto y hora de su última venta, según las ventas que ve este equipo
+    function soldStock(sales = state.salesHistory) {
+      const paid = (sales || []).filter(sale => sale.status === "pagado");
+      const last = {};
+      paid.forEach(sale => (sale.items || []).forEach(item => { last[item.productId] = Math.max(last[item.productId] || 0, Number(sale.timestamp) || 0); }));
+      return { units: countUnits(paid), last };
+    }
+
+    // { idProducto: { left, open } } solo de las bebidas con cantidad puesta
+    function getStock() {
+      const tracked = state.menu.filter(p => p.stock);
+      if (!tracked.length) return {};
+      const open = countUnits(Object.values(state.activeOrders || {}));
+      const seesAllSales = Boolean(currentUser && ["admin", "caja"].includes(currentUser.role));
+      const { units } = soldStock();
+      return Object.fromEntries(tracked.map(p => {
+        const sold = seesAllSales ? units[p.id] || 0
+          : (Number(p.stock.sold) || 0) + (countUnits(state.salesHistory.filter(sale => sale.status === "pagado" && Number(sale.timestamp) > (Number(p.stock.at) || 0)))[p.id] || 0);
+        return [p.id, { left: (Number(p.stock.total) || 0) - sold - (open[p.id] || 0), open: open[p.id] || 0 }];
+      }));
+    }
+
+    function drinkRunOut(productId) {
+      const stock = getStock()[productId];
+      if (!stock || stock.left > 0) return false;
+      const product = state.menu.find(p => p.id === productId);
+      showToast(`Ya no queda ${product.name}. Si llegó más, el Administrador puede sumarla en Admin › Inventario de bebidas.`, "warning");
+      return true;
+    }
+
+    // Deja anotado en la carta lo vendido, para los celulares de los meseros. Devuelve true si algo cambió.
+    function noteSoldStock() {
+      const { units, last } = soldStock();
+      let changed = false;
+      state.menu.forEach(p => {
+        if (!p.stock) return;
+        const sold = units[p.id] || 0, at = last[p.id] || 0;
+        if (p.stock.sold === sold && p.stock.at === at) return;
+        p.stock = { ...p.stock, sold, at };
+        changed = true;
+      });
+      return changed;
+    }
+
+    // Solo la laptop que imprime; espera un momento para juntar varias ventas y no estorbar los cobros
+    function publishStock() {
+      if (!isAdmin() || !getPrintPrefs().printStation || !cloudConnected || archiveBusy || pendingSaves > 0) return;
+      const { units, last } = soldStock();
+      if (!state.menu.some(p => p.stock && (p.stock.sold !== (units[p.id] || 0) || p.stock.at !== (last[p.id] || 0)))) { stockPublishAt = 0; return; }
+      if (!stockPublishAt) { stockPublishAt = Date.now() + 1500; return; }
+      if (Date.now() < stockPublishAt) return;
+      stockPublishAt = 0;
+      noteSoldStock();
+      saveState();
+    }
+
+    const isUnits = value => /^\d{1,6}$/.test(String(value || "").trim());
+
+    async function addStock(prodId) {
+      if (!isAdmin()) return;
+      const p = state.menu.find(x => x.id === prodId);
+      if (!p || !p.stock) return;
+      const left = getStock()[prodId].left;
+      const value = await uiPrompt("¿Cuántas unidades llegaron?", "", {
+        title: `Sumar ${p.name}`, message: `Ahora quedan ${left}. Lo que escribas se suma.`, confirmText: "Sumar", type: "tel", placeholder: "Ej. 24", maxlength: 6,
+        validate: v => !isUnits(v) || Number(v) < 1 ? "Escribe un número entero, por ejemplo 24." : ""
+      });
+      if (value === null) return;
+      const current = state.menu.find(x => x.id === prodId);
+      if (!current || !current.stock) return;
+      current.stock = { ...current.stock, total: (Number(current.stock.total) || 0) + Number(value) };
+      const now = getStock()[prodId].left;
+      addLog(`Inventario: sumó ${Number(value)} de ${current.name} (quedan ${now})`);
+      saveState();
+      render();
+      showToast(`${current.name}: ahora quedan ${now}.`, "success");
+    }
+
+    async function setStock(prodId) {
+      if (!isAdmin()) return;
+      const p = state.menu.find(x => x.id === prodId);
+      if (!p) return;
+      const before = getStock()[prodId];
+      const value = await uiPrompt("¿Cuántas hay para vender?", before ? String(Math.max(0, before.left)) : "", {
+        title: p.name, confirmText: "Guardar", type: "tel", placeholder: "Ej. 100", maxlength: 6,
+        message: "Cuenta las que tienes guardadas, sin las que ya están pedidas en las mesas." + (before ? "\nDéjalo vacío para dejar de controlar esta bebida." : ""),
+        validate: v => { return isUnits(v) || (before && !v.trim()) ? "" : "Escribe un número entero, por ejemplo 100."; }
+      });
+      if (value === null) return;
+      const current = state.menu.find(x => x.id === prodId);
+      if (!current) { showToast("Esa bebida ya no está en la carta.", "warning"); return; }
+      if (!value.trim()) {
+        delete current.stock;
+        addLog(`Inventario: dejó de controlar ${current.name}`);
+      } else {
+        const open = countUnits(Object.values(state.activeOrders || {}))[prodId] || 0;
+        const { units, last } = soldStock();
+        const sold = units[prodId] || 0;
+        current.stock = { total: Number(value) + sold + open, sold, at: last[prodId] || 0 };
+        addLog(`Inventario: ${current.name} quedó en ${Number(value)}${before ? ` (antes ${before.left})` : ""}`);
+      }
+      saveState();
+      render();
+      showToast(value.trim() ? `${current.name}: quedan ${Number(value)}.` : `${current.name} ya no se controla.`, "success");
+    }
+
+    function renderDrinkStock() {
+      const stock = getStock();
+      const drinks = state.menu.filter(isDrink);
+      const low = drinks.filter(p => stock[p.id] && stock[p.id].left <= LOW_STOCK).length;
+      return `
+            <div id="drink-stock" class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="font-bold text-base text-white">Inventario de bebidas (${drinks.length})</h3>
+                  <p class="text-xs text-slate-400 mt-1">Pon cuántas tienes. Se descuentan solas al pedirlas y vuelven si se cancela el pedido o se anula la boleta.</p>
+                </div>
+                ${low ? `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300">${low === 1 ? "1 por acabarse" : low + " por acabarse"}</span>` : ""}
+              </div>
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-2 max-h-96 overflow-y-auto">
+                ${drinks.length ? "" : `<div class="text-xs text-slate-400 px-1 py-2">Aún no hay bebidas. Agrégalas en "Carta / Platos" con la categoría Bebidas, Cervezas, Gaseosas o Aguas.</div>`}
+                ${drinks.map(p => {
+                  const s = stock[p.id];
+                  const tone = !s ? "text-slate-500" : s.left <= 0 ? "text-red-400" : s.left <= LOW_STOCK ? "text-amber-300" : "text-emerald-400";
+                  return `
+                  <div class="flex items-center justify-between gap-2 bg-slate-950 px-3 py-2.5 rounded-xl border border-slate-800 text-xs">
+                    <div class="min-w-0">
+                      <div class="font-semibold text-sm text-white truncate">${esc(p.name)}</div>
+                      <div class="${tone} font-bold mt-0.5">${!s ? "Sin controlar" : s.left <= 0 ? "Se acabó" + (s.left < 0 ? ` (${-s.left} de más)` : "") : `Quedan ${s.left}`}${s && s.open ? `<span class="text-slate-400 font-normal"> · ${s.open} en mesas</span>` : ""}</div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      ${s ? `<button onclick="addStock('${esc(p.id)}')" aria-label="Sumar ${esc(p.name)}" class="px-3 py-2 rounded-lg font-bold bg-emerald-600 hover:bg-emerald-500 text-white">+ Sumar</button>` : ""}
+                      <button onclick="setStock('${esc(p.id)}')" aria-label="${s ? "Corregir" : "Poner"} cantidad de ${esc(p.name)}" class="px-3 py-2 rounded-lg font-bold ${s ? "bg-slate-800 hover:bg-slate-700 text-sky-300" : "bg-orange-600 hover:bg-orange-500 text-white"}">${s ? "Corregir" : "Poner cantidad"}</button>
+                    </div>
+                  </div>`;
+                }).join("")}
+              </div>
+            </div>
+`;
+    }
+
     async function addMenuProduct() {
       if (!isAdmin()) return;
       const categories = Array.from(new Set(state.menu.map(p => p.category).filter(Boolean)));
@@ -2699,9 +2868,11 @@
         fields: [
           { name: "name", label: "Nombre", placeholder: "Ej. Seco de Cabrito", maxlength: 60 },
           { name: "category", label: "Categoría", value: categories[0] || "Platos de Fondo", list: categories, maxlength: 40, hint: "Elige una existente o escribe una nueva." },
-          { name: "price", label: "Precio (S/)", type: "money", placeholder: "0.00" }
+          { name: "price", label: "Precio (S/)", type: "money", placeholder: "0.00" },
+          { name: "units", label: "¿Cuántas tienes? (solo bebidas)", type: "tel", placeholder: "Ej. 100", maxlength: 6, hint: "Se irá descontando sola. Déjalo vacío en los platos." }
         ],
-        validate: v => !v.name.trim() ? "Escribe el nombre del plato." :
+        validate: v => v.units.trim() && !isUnits(v.units) ? "La cantidad debe ser un número entero, por ejemplo 100." :
+          !v.name.trim() ? "Escribe el nombre del plato." :
           state.menu.some(p => p.name.trim().toLowerCase() === v.name.trim().toLowerCase()) ? "Ya existe un plato con ese nombre." :
           !(parseAmount(v.price) > 0) ? "Ingresa un precio mayor a cero." : ""
       });
@@ -2715,7 +2886,8 @@
         name: name.trim(),
         category: (category || "General").trim(),
         price,
-        available: true
+        available: true,
+        ...(form.units.trim() ? { stock: { total: Number(form.units), sold: 0, at: 0 } } : {})
       });
       addLog(`Agregó plato a la carta: ${name.trim()} (S/ ${price.toFixed(2)})`);
       saveState();
@@ -2885,6 +3057,9 @@
           removed[key] = (state[key] || []).filter(isCopied);
           state[key] = (state[key] || []).filter(item => !isCopied(item));
         });
+        const archivedUnits = soldStock(removed.salesHistory).units;
+        state.menu.forEach(p => { if (p.stock && archivedUnits[p.id]) p.stock = { ...p.stock, total: p.stock.total - archivedUnits[p.id] }; });
+        noteSoldStock();
         if (removed.salesHistory.length || removed.cashClosures.length) {
           const paid = removed.salesHistory.filter(sale => sale.status === "pagado");
           const times = removed.salesHistory.map(sale => sale.timestamp).concat(removed.cashClosures.map(closure => closure.closedAtMs));
@@ -3392,6 +3567,9 @@
         return matchCat && matchSearch;
       });
 
+      const stock = getStock();
+      const canOrder = p => p.available && !(stock[p.id] && stock[p.id].left <= 0);
+
       const statusStyles = {
         libre: "border-slate-800 bg-slate-900 hover:border-slate-600",
         ocupada: "border-amber-500/60 bg-amber-500/10",
@@ -3457,12 +3635,13 @@
 
               <div class="pos-menu-grid grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
                 ${filteredMenu.map(p => `
-                  <button onclick="addItemToOrder('${esc(p.id)}')" ${!p.available ? "disabled" : ""} class="p-3 rounded-xl border text-left transition ${p.available ? "bg-slate-950 border-slate-800 hover:border-orange-500 active:scale-95" : "bg-slate-950/40 border-slate-900 opacity-50 cursor-not-allowed"}">
+                  <button onclick="addItemToOrder('${esc(p.id)}')" ${!canOrder(p) ? "disabled" : ""} class="p-3 rounded-xl border text-left transition ${canOrder(p) ? "bg-slate-950 border-slate-800 hover:border-orange-500 active:scale-95" : "bg-slate-950/40 border-slate-900 opacity-50 cursor-not-allowed"}">
                     <div class="font-semibold text-xs text-white line-clamp-2">${esc(p.name)}</div>
                     <div class="mt-1.5 flex items-center justify-between">
                       <span class="text-xs font-bold text-orange-400">S/ ${p.price.toFixed(2)}</span>
-                      ${!p.available ? `<span class="text-[10px] text-red-400 font-bold">AGOTADO</span>` : `<span class="text-xs bg-slate-800 px-1.5 rounded">+</span>`}
+                      ${!canOrder(p) ? `<span class="text-[10px] text-red-400 font-bold">AGOTADO</span>` : `<span class="text-xs bg-slate-800 px-1.5 rounded">+</span>`}
                     </div>
+                    ${stock[p.id] && canOrder(p) ? `<div class="mt-1 text-[11px] font-semibold ${stock[p.id].left <= LOW_STOCK ? "text-amber-300" : "text-slate-400"}">Quedan ${stock[p.id].left}</div>` : ""}
                   </button>
                 `).join("")}
               </div>
@@ -3994,6 +4173,7 @@ ${renderSalesArchives()}
             </div>
           </div>
 
+          ${renderDrinkStock()}
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
               <div class="flex items-center justify-between">
