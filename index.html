@@ -813,20 +813,39 @@
         try {
           return await requestSecureApi("save", light, session, roomId);
         } catch (error) {
-          if (error.status !== 409 || attempt >= 4 || !/^Otro dispositivo guardó primero/.test(error.message)) throw error;
-          await new Promise(resolve => window.setTimeout(resolve, 100 + Math.random() * 300 * attempt));
+          if (error.status !== 409 || attempt >= 8 || !/^Otro dispositivo guardó primero/.test(error.message)) throw error;
+          await new Promise(resolve => window.setTimeout(resolve, 100 + Math.random() * 300 * Math.min(attempt, 4)));
         }
       }
     }
 
+    // Los datos están guardados en Estados Unidos: si la función corre allá mismo, guardar tarda menos de la mitad
+    // y dos equipos chocan mucho menos. Si esa ruta falla y la normal sí responde, se usa la normal por 10 minutos.
+    const NEAR_DATA_ROUTE = "?forceFunctionRegion=us-east-2";
+    let nearRouteOffUntil = 0;
+
     async function requestSecureApi(action, payload, session, roomId) {
+      const near = Date.now() >= nearRouteOffUntil;
+      try {
+        return await sendSecureApi(near ? NEAR_DATA_ROUTE : "", action, payload, session, roomId);
+      } catch (error) {
+        const routeFailed = error.status === 0 || (error.status >= 500 && !(error.data && error.data.errorId));
+        // Solo se repite lo que no guarda nada; un guardado nunca se manda dos veces por esta causa
+        if (!near || !routeFailed || !["get", "login"].includes(action)) throw error;
+        const data = await sendSecureApi("", action, payload, session, roomId);
+        nearRouteOffUntil = Date.now() + 10 * 60 * 1000;
+        return data;
+      }
+    }
+
+    async function sendSecureApi(route, action, payload, session, roomId) {
       const headers = { apikey: SUPABASE_PUBLISHABLE_KEY, "Content-Type": "application/json" };
       if (session) headers.Authorization = "Bearer " + session;
       const controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), 12000);
       let response;
       try {
-        response = await fetch(SECURE_API_URL, {
+        response = await fetch(SECURE_API_URL + route, {
           method: "POST",
           headers,
           cache: "no-store",
