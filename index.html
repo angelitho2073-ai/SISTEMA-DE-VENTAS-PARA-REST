@@ -245,6 +245,8 @@
     [data-menu-in] .pos-menu-grid > button { animation: pos-dish .32s var(--ease) backwards; animation-delay: calc(var(--d, 0ms) - var(--t)); }
     .pos-menu-grid > button:nth-child(3n+2) { --d: 45ms; } .pos-menu-grid > button:nth-child(3n) { --d: 90ms; }
     .pos-menu-grid > button:nth-child(n+7) { --d: 130ms; }
+    /* El panel del pedido entra deslizándose: que no mueva la pantalla de lado */
+    #app { overflow-x: clip; }
     @keyframes pos-dish { from { opacity: 0; transform: scale(.86); } }
     [data-tab-in] .pos-view tbody tr { animation: pos-row .36s var(--ease) backwards; animation-delay: calc(140ms - var(--t)); }
     [data-tab-in] .pos-view tbody tr:nth-child(2n) { animation-delay: calc(190ms - var(--t)); }
@@ -2881,7 +2883,7 @@
                   return `
                   <div class="flex items-center justify-between gap-2 bg-slate-950 px-3 py-2.5 rounded-xl border border-slate-800 text-xs">
                     <div class="min-w-0">
-                      <div class="font-semibold text-sm text-white truncate">${esc(p.name)}</div>
+                      <div class="font-semibold text-sm text-white">${esc(p.name)}</div>
                       <div class="${tone} font-bold mt-0.5">${!s ? "Sin controlar" : s.left <= 0 ? "Se acabó" + (s.left < 0 ? ` (${-s.left} de más)` : "") : `Quedan ${s.left}`}${s && s.open ? `<span class="text-slate-400 font-normal"> · ${s.open} en mesas</span>` : ""}</div>
                     </div>
                     <div class="flex items-center gap-1.5 shrink-0">
@@ -4204,8 +4206,8 @@ ${renderSalesArchives()}
             </div>
           </div>
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-            <div class="flex items-center justify-between">
-              <div>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex-1 min-w-[220px]">
                 <h3 class="font-bold text-base text-white">Control de Trabajadores y Accesos</h3>
                 <p class="text-xs text-slate-400">Crea meseros y demás personal con su PIN propio; puedes cambiarlo, pausar la cuenta o eliminar el acceso.</p>
               </div>
@@ -4214,15 +4216,15 @@ ${renderSalesArchives()}
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               ${state.users.map(u => `
-                <div class="bg-slate-950 border ${u.active ? "border-slate-800" : "border-red-900/60"} rounded-xl p-3 flex items-center justify-between gap-2">
-                  <div>
-                    <div class="font-bold text-sm text-white flex items-center gap-2">
+                <div class="bg-slate-950 border ${u.active ? "border-slate-800" : "border-red-900/60"} rounded-xl p-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-3">
+                  <div class="flex-1 min-w-[170px]">
+                    <div class="font-bold text-sm text-white flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span>${esc(u.name)}</span>
                       <span class="text-[10px] px-2 py-0.5 rounded bg-slate-800 uppercase text-orange-400">${u.role}</span>
                     </div>
                     <div class="text-xs text-slate-400 mt-0.5">PIN individual · Estado: <span class="${u.active ? "text-emerald-400" : "text-red-400"}">${u.active ? "Activo" : "Suspendido"}</span></div>
                   </div>
-                  <div class="flex flex-wrap justify-end gap-1.5 shrink-0">
+                  <div class="flex flex-wrap gap-1.5">
                     <button onclick="editStaffMember('${esc(u.id)}')" aria-label="Editar nombre y rol de ${esc(u.name)}" class="px-2.5 py-1.5 rounded-lg bg-slate-700/60 hover:bg-slate-600 text-slate-200 text-xs font-semibold">✏️ Editar</button>
                     <button onclick="changeStaffPin('${esc(u.id)}')" class="px-2.5 py-1.5 rounded-lg bg-blue-600/20 text-blue-300 text-xs font-semibold">Cambiar PIN</button>
                     ${u.id !== currentUser.id ? `
@@ -4249,9 +4251,9 @@ ${renderSalesArchives()}
               <div class="space-y-1.5 max-h-80 overflow-y-auto">
                 ${state.menu.length ? "" : `<div class="text-xs text-slate-400 px-1 py-2">La carta está vacía. Usa "+ Agregar Plato".</div>`}
                 ${state.menu.map(p => `
-                  <div class="flex items-center justify-between gap-2 bg-slate-950 px-3 py-2 rounded-xl border border-slate-800 text-xs">
-                    <div class="min-w-0">
-                      <div class="font-semibold text-white truncate">${esc(p.name)}</div>
+                  <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950 px-3 py-2 rounded-xl border border-slate-800 text-xs">
+                    <div class="flex-1 min-w-[170px]">
+                      <div class="font-semibold text-white">${esc(p.name)}</div>
                       <div class="text-slate-400">${esc(p.category)} · S/ ${(Number(p.price) || 0).toFixed(2)}</div>
                     </div>
                     <div class="flex items-center gap-1.5 shrink-0">
@@ -4267,7 +4269,7 @@ ${renderSalesArchives()}
             </div>
 
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-              <div class="flex items-center justify-between">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <h3 class="font-bold text-base text-white">Mesas (${state.tables.length}) y Respaldo</h3>
                 <div class="flex gap-2">
                   <button onclick="addNewTable()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-orange-400">+ Mesa</button>
