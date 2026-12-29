@@ -1591,10 +1591,12 @@
       if (!order) return;
       const idx = order.items.findIndex(i => i.uid === itemUid);
       if (idx === -1) return;
-      // Pedir más de algo ya enviado: va en una línea «Nuevo», para que Cocina reciba solo lo que falta preparar
+      // Pedir más de una bebida ya enviada: va en una línea «Nuevo», para que Cocina reciba solo lo que falta.
+      // Los platos no: se piden otra vez desde la carta.
       if (delta > 0 && order.items[idx].sentToKitchen) {
         const { productId, name, note } = order.items[idx];
         const product = state.menu.find(p => p.id === productId);
+        if (!canAddMore(order.items[idx])) { showToast(`El + es solo para bebidas. Para pedir otro ${name}, tócalo en la carta.`, "warning"); return; }
         if (!product || !product.available) { showToast(`${name} ya no está disponible en la carta.`, "warning"); return; }
         if (drinkRunOut(productId)) return;
         addItemToOrder(productId, note || "");
@@ -3135,6 +3137,12 @@
       return Boolean(product.stock) || /[bv]e[bv]id|cerve[zs]|gaseo|refresc|jugo|chicha|agua(?!d)|trago|c[oó]ctel|licor|vino|limonad/i.test(product.category || "");
     }
 
+    // El + de algo ya enviado a cocina solo sirve en bebidas
+    function canAddMore(item) {
+      const product = state.menu.find(p => p.id === item.productId);
+      return !item.sentToKitchen || !product || isDrink(product);
+    }
+
     function countUnits(orders) {
       const units = {};
       orders.forEach(order => ((order && order.items) || []).forEach(item => {
@@ -4155,7 +4163,7 @@
                           <button onclick="setItemNote('${item.uid}')" class="px-2 py-1 rounded-lg bg-slate-800 text-xs text-slate-300" title="Agregar nota">📝</button>
                           <button onclick="changeItemQty('${item.uid}', -1)" class="w-7 h-7 rounded-lg bg-slate-800 font-bold text-white">-</button>
                           <span class="w-6 text-center text-sm font-bold">${item.qty}</span>
-                          <button onclick="changeItemQty('${item.uid}', 1)" class="w-7 h-7 rounded-lg bg-slate-800 font-bold text-white">+</button>
+                          <button onclick="changeItemQty('${item.uid}', 1)" class="w-7 h-7 rounded-lg bg-slate-800 font-bold text-white ${canAddMore(item) ? "" : "opacity-30"}">+</button>
                         </div>
                       </div>
                     `).join("")}
