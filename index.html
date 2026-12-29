@@ -2824,6 +2824,39 @@
       showToast(value.trim() ? `${current.name}: quedan ${Number(value)}.` : `${current.name} ya no se controla.`, "success");
     }
 
+    async function addDrink() {
+      if (!isAdmin()) return;
+      const types = Array.from(new Set(["Gaseosas", "Cervezas", "Aguas", "Jugos", "Bebidas", ...state.menu.filter(isDrink).map(p => p.category)].filter(Boolean)));
+      const sameName = (p, name) => p.name.trim().toLowerCase() === name.trim().toLowerCase();
+      const form = await uiDialog({
+        title: "Agregar bebida",
+        confirmText: "Agregar bebida",
+        fields: [
+          { name: "name", label: "Nombre y tamaño", placeholder: "Ej. Cerveza Pilsen 620ml", maxlength: 60 },
+          { name: "category", label: "Tipo", type: "select", options: types, value: types[0] },
+          { name: "price", label: "Precio de venta (S/)", type: "money", placeholder: "0.00" },
+          { name: "units", label: "¿Cuántas tienes?", type: "tel", placeholder: "Ej. 100", maxlength: 6, hint: "Se irá descontando sola. Déjalo vacío si no quieres controlarla." }
+        ],
+        validate: v => !v.name.trim() ? "Escribe el nombre de la bebida." :
+          state.menu.some(p => sameName(p, v.name)) ? "Ya existe una bebida o plato con ese nombre." :
+          !(parseAmount(v.price) > 0) ? "Ingresa un precio mayor a cero." :
+          v.units.trim() && !isUnits(v.units) ? "La cantidad debe ser un número entero, por ejemplo 100." : ""
+      });
+      if (!form) return;
+      const name = form.name.trim();
+      if (state.menu.some(p => sameName(p, name))) { showToast(`${name} ya está en la carta.`, "warning"); return; }
+      const price = parseAmount(form.price);
+      const units = form.units.trim();
+      state.menu.push({
+        id: "p_" + Date.now(), name, category: form.category, price, available: true,
+        ...(units ? { stock: { total: Number(units), sold: 0, at: 0 } } : {})
+      });
+      addLog(`Agregó bebida: ${name} (S/ ${price.toFixed(2)})${units ? `, ${Number(units)} unidades` : ""}`);
+      saveState();
+      render();
+      showToast(`${name} agregada${units ? `: quedan ${Number(units)}` : ""}. Ya sale en la carta de los meseros.`, "success");
+    }
+
     function renderDrinkStock() {
       const stock = getStock();
       const drinks = state.menu.filter(isDrink);
@@ -2835,10 +2868,13 @@
                   <h3 class="font-bold text-base text-white">Inventario de bebidas (${drinks.length})</h3>
                   <p class="text-xs text-slate-400 mt-1">Pon cuántas tienes. Se descuentan solas al pedirlas y vuelven si se cancela el pedido o se anula la boleta.</p>
                 </div>
-                ${low ? `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300">${low === 1 ? "1 por acabarse" : low + " por acabarse"}</span>` : ""}
+                <div class="flex flex-wrap items-center gap-2">
+                  ${low ? `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300">${low === 1 ? "1 por acabarse" : low + " por acabarse"}</span>` : ""}
+                  <button onclick="addDrink()" class="px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white">+ Agregar bebida</button>
+                </div>
               </div>
               <div class="grid grid-cols-1 lg:grid-cols-2 gap-2 max-h-96 overflow-y-auto">
-                ${drinks.length ? "" : `<div class="text-xs text-slate-400 px-1 py-2">Aún no hay bebidas. Agrégalas en "Carta / Platos" con la categoría Bebidas, Cervezas, Gaseosas o Aguas.</div>`}
+                ${drinks.length ? "" : `<div class="text-xs text-slate-400 px-1 py-2">Aún no hay bebidas. Toca "+ Agregar bebida".</div>`}
                 ${drinks.map(p => {
                   const s = stock[p.id];
                   const tone = !s ? "text-slate-500" : s.left <= 0 ? "text-red-400" : s.left <= LOW_STOCK ? "text-amber-300" : "text-emerald-400";
