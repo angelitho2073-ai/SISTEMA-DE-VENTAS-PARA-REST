@@ -1193,12 +1193,24 @@
     }
 
     // Junta los avisos seguidos en una consulta y espera si este equipo está guardando
+    // Descargar mientras otros guardan los hace más lentos: los celulares esperan a que terminen (máximo 6 segundos).
+    // Cocina y la laptop que imprime no esperan.
+    const POLL_CALM_MS = 6000;
+    let soonSince = 0;
+
+    function shouldLetOthersSave() {
+      if (isPrintingDevice() || currentUser.role === "cocina" || Date.now() - soonSince > POLL_CALM_MS) return false;
+      return [...otherTurns.values()].some(other => Date.now() - other.heardAt <= TURN_LIFE_MS);
+    }
+
     function pollSoon() {
       if (soonTimer) return;
+      if (!soonSince) soonSince = Date.now();
       soonTimer = window.setTimeout(() => {
         soonTimer = 0;
-        if (!currentUser || (document.hidden && !isPrintingDevice())) return;
-        if (cloudPollBusy || pendingSaves > 0) { pollSoon(); return; }
+        if (!currentUser || (document.hidden && !isPrintingDevice())) { soonSince = 0; return; }
+        if (cloudPollBusy || pendingSaves > 0 || shouldLetOthersSave()) { pollSoon(); return; }
+        soonSince = 0;
         lastPollAt = Date.now();
         pollSecureState();
       }, 80);
