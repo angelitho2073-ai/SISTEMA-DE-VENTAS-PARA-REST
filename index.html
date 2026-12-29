@@ -1561,12 +1561,12 @@
       return !hasItems && !hasKitchenTicket;
     }
 
-    function addItemToOrder(productId) {
+    function addItemToOrder(productId, note = "") {
       if (!selectedTableId) return;
       const prod = state.menu.find(p => p.id === productId);
       if (!prod || !prod.available || drinkRunOut(productId)) return;
       const order = state.activeOrders[selectedTableId];
-      const existing = order.items.find(i => i.productId === productId && !i.sentToKitchen && (i.note || "") === "");
+      const existing = order.items.find(i => i.productId === productId && !i.sentToKitchen && (i.note || "") === note);
       if (existing) {
         existing.qty += 1;
       } else {
@@ -1576,7 +1576,7 @@
           name: prod.name,
           price: prod.price,
           qty: 1,
-          note: "",
+          note,
           sentToKitchen: false
         });
       }
@@ -1591,6 +1591,16 @@
       if (!order) return;
       const idx = order.items.findIndex(i => i.uid === itemUid);
       if (idx === -1) return;
+      // Pedir más de algo ya enviado: va en una línea «Nuevo», para que Cocina reciba solo lo que falta preparar
+      if (delta > 0 && order.items[idx].sentToKitchen) {
+        const { productId, name, note } = order.items[idx];
+        const product = state.menu.find(p => p.id === productId);
+        if (!product || !product.available) { showToast(`${name} ya no está disponible en la carta.`, "warning"); return; }
+        if (drinkRunOut(productId)) return;
+        addItemToOrder(productId, note || "");
+        showToast(`${name}: agregado como «Nuevo». Toca «Enviar a Cocina».`, "success");
+        return;
+      }
       if (order.items[idx].sentToKitchen && currentUser.role !== "admin") {
         alert("Este plato ya fue enviado a cocina. Solo el Administrador puede descontarlo.");
         return;
