@@ -809,14 +809,69 @@
     // Si otro equipo guardó en ese mismo instante, la nube no guardó nada: se repite y ella une los dos cambios
     async function requestSave(payload, session, roomId) {
       const light = withoutSameImages(payload);
-      for (let attempt = 1; ; attempt++) {
-        try {
-          return await requestSecureApi("save", light, session, roomId);
-        } catch (error) {
-          if (error.status !== 409 || attempt >= 8 || !/^Otro dispositivo guardó primero/.test(error.message)) throw error;
-          await new Promise(resolve => window.setTimeout(resolve, 100 + Math.random() * 300 * Math.min(attempt, 4)));
+      const turn = askTurn(roomId);
+      try {
+        for (let attempt = 1; ; attempt++) {
+          await turn.ready();
+          try {
+            return await requestSecureApi("save", light, session, roomId);
+          } catch (error) {
+            if (error.status !== 409 || attempt >= 8 || !/^Otro dispositivo guardó primero/.test(error.message)) throw error;
+            await new Promise(resolve => window.setTimeout(resolve, 100 + Math.random() * 300 * Math.min(attempt, 4)));
+          }
         }
+      } finally {
+        turn.done();
       }
+    }
+
+    // Turnos para guardar: si varios equipos guardan a la vez se estorban y todos tardan más. Cada uno avisa por el
+    // canal de avisos que va a guardar y espera a los que avisaron antes. Es solo cortesía: quien protege los datos es
+    // la nube. Sin canal, con la pantalla apagada o tras 10 segundos de espera, se guarda sin esperar.
+    const TURN_LIFE_MS = 3500;
+    const TURN_MAX_WAIT_MS = 10000;
+    const otherTurns = new Map();
+    let turnCount = 0;
+
+    function hearTurn(note, finished) {
+      const id = note && note.id, number = Number(note && note.number);
+      if (typeof id !== "string" || id.length > 40) return;
+      if (finished) { otherTurns.delete(id); return; }
+      if (!Number.isInteger(number) || number < 1 || number > 1e9 || (otherTurns.size >= 40 && !otherTurns.has(id))) return;
+      turnCount = Math.max(turnCount, number);
+      otherTurns.set(id, { number, heardAt: Date.now() });
+    }
+
+    function askTurn(roomId) {
+      if (!pingReady() || ping.room !== roomId || document.hidden) return { ready: async () => {}, done() {} };
+      const id = Math.random().toString(36).slice(2, 12);
+      const number = ++turnCount;
+      const until = Date.now() + TURN_MAX_WAIT_MS;
+      const tell = () => announceChange(roomId, "turno", { id, number });
+      tell();
+      const beat = window.setInterval(tell, 1200);
+      const someoneBefore = () => {
+        for (const [otherId, other] of otherTurns) {
+          if (Date.now() - other.heardAt > TURN_LIFE_MS) otherTurns.delete(otherId);
+          else if (other.number < number || (other.number === number && otherId < id)) return true;
+        }
+        return false;
+      };
+      return {
+        async ready() {
+          while (someoneBefore() && Date.now() < until && pingReady() && !document.hidden) {
+            await new Promise(resolve => {
+              const go = () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", go); resolve(); };
+              const timer = window.setTimeout(go, 40);
+              document.addEventListener("visibilitychange", go);
+            });
+          }
+        },
+        done() {
+          window.clearInterval(beat);
+          announceChange(roomId, "turno-fin", { id });
+        }
+      };
     }
 
     // Los datos están guardados en Estados Unidos: si la función corre allá mismo, guardar tarda menos de la mitad
@@ -1087,6 +1142,7 @@
     function closePing() {
       const old = ping;
       ping = null;
+      otherTurns.clear();
       if (old) { try { old.socket.close(); } catch (error) {} }
     }
 
@@ -1121,6 +1177,8 @@
             const note = message.payload || {};
             if (note.event === "imprimir") receiveEarlyPrint(note.payload);
             else if (note.event === "impreso") receiveEarlyReceipt(note.payload);
+            else if (note.event === "turno") hearTurn(note.payload, false);
+            else if (note.event === "turno-fin") hearTurn(note.payload, true);
             else pollSoon();
           }
           else if (message.event === "phx_error" || message.event === "phx_close") socket.close();
