@@ -2953,29 +2953,59 @@
       showToast(`Se quitó "${p.name}" de la carta.`, "success");
     }
 
+    // "Mesa 7" y 3 → Mesa 7, Mesa 8, Mesa 9
+    function newTableNames({ name, count }) {
+      const clean = name.trim();
+      const numbered = /^(.*?)(\d+)$/.exec(clean);
+      if (!numbered || Number(count) === 1) return [clean];
+      return Array.from({ length: Number(count) }, (_, i) => numbered[1] + (Number(numbered[2]) + i));
+    }
+
     async function addNewTable() {
       if (!isAdmin()) return;
       const zones = Array.from(new Set(state.tables.map(t => t.zone).filter(Boolean)));
+      const numbers = state.tables.map(t => Number((/^mesa\s+(\d+)\s*$/i.exec(t.name) || [])[1]) || 0);
       const form = await uiDialog({
-        title: "Agregar mesa",
-        confirmText: "Agregar mesa",
+        title: "Agregar mesas",
+        confirmText: "Agregar",
         fields: [
-          { name: "name", label: "Nombre", value: "Mesa " + (state.tables.filter(t => /^mesa\s+\d+/i.test(t.name)).length + 1), maxlength: 30 },
-          { name: "zone", label: "Zona", value: zones[0] || "Salón", list: zones, maxlength: 30 }
+          { name: "name", label: "Nombre", value: "Mesa " + (Math.max(0, ...numbers) + 1), maxlength: 30 },
+          { name: "zone", label: "Zona", value: zones[0] || "Salón", list: zones, maxlength: 30 },
+          { name: "count", label: "¿Cuántas mesas agregar?", type: "tel", value: "1", maxlength: 2, hint: "Si pones más de una, siguen la numeración: Mesa 7, Mesa 8, Mesa 9…" }
         ],
         validate: v => !v.name.trim() ? "Escribe el nombre de la mesa." :
-          state.tables.some(t => t.name.trim().toLowerCase() === v.name.trim().toLowerCase()) ? "Ya existe una mesa con ese nombre." : ""
+          !/^[1-9]\d?$/.test(v.count.trim()) ? "Escribe cuántas mesas, de 1 a 99." :
+          Number(v.count) > 1 && !/\d\s*$/.test(v.name) ? "Para agregar varias, el nombre debe terminar en número, por ejemplo Mesa 7." :
+          (taken => taken ? `Ya existe ${taken}.` : "")(newTableNames(v).find(name => state.tables.some(t => t.name.trim().toLowerCase() === name.toLowerCase())))
       });
       if (!form) return;
-      const name = form.name;
-      const zone = form.zone;
-      state.tables.push({
-        id: "m_" + Date.now(),
-        name: name.trim(),
-        zone: (zone || "Salón").trim(),
-        status: "libre"
-      });
-      addLog(`Agregó ${name.trim()} en zona ${zone}`);
+      const zone = (form.zone || "Salón").trim() || "Salón";
+      const names = newTableNames(form).filter(name => !state.tables.some(t => t.name.trim().toLowerCase() === name.toLowerCase()));
+      if (!names.length) return;
+      const stamp = Date.now();
+      // Las numeradas van detrás de la última "Mesa N", para que el salón se vea en orden
+      const lastNumbered = state.tables.reduce((last, t, i) => /^mesa\s+\d+\s*$/i.test(t.name) ? i : last, -1);
+      const position = /^mesa\s+\d+$/i.test(names[0]) && lastNumbered >= 0 ? lastNumbered + 1 : state.tables.length;
+      state.tables.splice(position, 0, ...names.map((name, i) => ({ id: "m_" + (stamp + i), name, zone, status: "libre" })));
+      addLog(names.length === 1 ? `Agregó ${names[0]} en zona ${zone}` : `Agregó ${names.length} mesas (${names[0]} a ${names[names.length - 1]}) en zona ${zone}`);
+      saveState();
+      render();
+      showToast(names.length === 1 ? `${names[0]} agregada.` : `Se agregaron ${names.length} mesas: ${names[0]} a ${names[names.length - 1]}.`, "success");
+    }
+
+    async function deleteTable(tableId) {
+      if (!isAdmin()) return;
+      const inUse = () => !isTableAvailable(state.tables.find(t => t.id === tableId));
+      const table = state.tables.find(t => t.id === tableId);
+      if (!table) return;
+      if (inUse()) { showToast(`${table.name} tiene un pedido o una comanda activa. Primero termina de atenderla.`, "warning"); return; }
+      if (!(await uiConfirm("Dejará de aparecer en el salón. Las ventas ya hechas no cambian.", { title: `¿Quitar ${table.name}?`, confirmText: "Quitar mesa", tone: "danger" }))) return;
+      if (!state.tables.some(t => t.id === tableId)) return;
+      if (inUse()) { showToast(`${table.name} acaba de recibir un pedido. No se quitó.`, "warning"); return; }
+      state.tables = state.tables.filter(t => t.id !== tableId);
+      delete state.activeOrders[tableId];
+      if (selectedTableId === tableId) selectedTableId = null;
+      addLog(`Quitó ${table.name} (${table.zone})`);
       saveState();
       render();
     }
@@ -4202,7 +4232,7 @@ ${renderSalesArchives()}
 
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
               <div class="flex items-center justify-between">
-                <h3 class="font-bold text-base text-white">Mesas y Respaldo</h3>
+                <h3 class="font-bold text-base text-white">Mesas (${state.tables.length}) y Respaldo</h3>
                 <div class="flex gap-2">
                   <button onclick="addNewTable()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-orange-400">+ Mesa</button>
                   <button onclick="exportBackupJSON()" class="px-3 py-1.5 rounded-xl bg-blue-600/20 text-blue-400 text-xs font-bold">💾 Respaldo JSON</button>
@@ -4210,9 +4240,12 @@ ${renderSalesArchives()}
               </div>
               <div class="grid grid-cols-2 gap-2 max-h-60 overflow-y-auto">
                 ${state.tables.map(t => `
-                  <div class="bg-slate-950 px-3 py-2 rounded-xl border border-slate-800 text-xs flex justify-between items-center">
-                    <span class="font-semibold text-white">${esc(t.name)}</span>
-                    <span class="text-slate-400">${esc(t.zone)}</span>
+                  <div class="bg-slate-950 pl-3 pr-1.5 py-1.5 rounded-xl border border-slate-800 text-xs flex justify-between items-center gap-2">
+                    <div class="min-w-0">
+                      <div class="font-semibold text-white truncate">${esc(t.name)}</div>
+                      <div class="text-slate-400 truncate">${esc(t.zone)}</div>
+                    </div>
+                    <button onclick="deleteTable('${esc(t.id)}')" title="Quitar mesa" aria-label="Quitar ${esc(t.name)}" class="shrink-0 w-9 h-9 rounded-lg font-bold bg-red-500/15 hover:bg-red-500/25 text-red-300">🗑</button>
                   </div>
                 `).join("")}
               </div>
