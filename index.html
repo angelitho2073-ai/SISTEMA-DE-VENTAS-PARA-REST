@@ -1601,7 +1601,7 @@
       const order = state.activeOrders[selectedTableId];
       const same = order.items.filter(i => i.productId === productId && (i.note || "") === note);
       // Bebida que la mesa ya pidió antes: solo se suma a la cuenta (direct), sin comanda nueva
-      const direct = isDrink(prod) && order.items.some(i => i.productId === productId && (i.sentToKitchen || i.direct)) && !same.some(isNewItem);
+      const direct = isContainer(prod) || isDrink(prod) && order.items.some(i => i.productId === productId && (i.sentToKitchen || i.direct)) && !same.some(isNewItem);
       const existing = same.find(i => !i.sentToKitchen && Boolean(i.direct) === direct);
       if (existing) {
         existing.qty += 1;
@@ -1752,6 +1752,103 @@
       } else {
         fresh.note = note;
       }
+      saveState();
+      render();
+    }
+
+    // ===== Para llevar =====
+    // Tarrinas y envases: se cobran, pero no van en la comanda
+    function isContainer(product) {
+      return Boolean(product) && /tarrin|envase|t[aá]per|descartable/i.test(`${product.category || ""} ${product.name || ""}`);
+    }
+
+    // Lo es si el mesero lo marcó o si el pedido está en un puesto «Para Llevar»
+    function takeawayOf(order) {
+      if (!order) return null;
+      if (order.takeaway) return { name: String(order.takeaway.name || "") };
+      const table = state.tables.find(t => t.id === order.tableId);
+      return /llevar|delivery/i.test(`${order.tableName || ""} ${(table && table.zone) || ""}`) ? { name: "" } : null;
+    }
+
+    // La comanda no guarda el dato: se busca el pedido (o el cobro) al que pertenecen sus platos
+    function ticketTakeaway(ticket) {
+      const uids = new Set((ticket.items || []).map(i => i.uid));
+      const mine = record => Boolean(record) && (record.items || []).some(i => uids.has(i.uid));
+      const order = Object.values(state.activeOrders).find(mine);
+      if (order) return takeawayOf(order);
+      const sale = state.salesHistory.find(mine);
+      return (sale && sale.takeaway) || null;
+    }
+
+    function takeawayHtml(takeaway) {
+      return takeaway ? `<div style="font-size:16px;font-weight:900;border:2px solid #000;padding:2px 4px;margin:4px 0">PARA LLEVAR${takeaway.name ? `<br>${esc(takeaway.name)}` : ""}</div>` : "";
+    }
+
+    function newItemUid() {
+      return "it_" + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + "_" + Math.random().toString(36).slice(2, 10));
+    }
+
+    async function editTakeaway() {
+      const tableId = selectedTableId;
+      const order = state.activeOrders[tableId];
+      if (!order || !["admin", "mesero"].includes(currentUser.role)) return;
+      const current = takeawayOf(order);
+      const boxes = state.menu.filter(p => isContainer(p) && p.available);
+      const has = (o, id) => o.items.filter(i => i.productId === id).reduce((n, i) => n + Number(i.qty), 0);
+      const dishes = order.items.filter(i => { const p = state.menu.find(x => x.id === i.productId); return p && !isDrink(p) && !isContainer(p); })
+        .reduce((n, i) => n + Number(i.qty), 0);
+      const askPrice = !boxes.length && isAdmin();
+      const form = await uiDialog({
+        title: `Para llevar · ${order.tableName}`,
+        message: boxes.length || askPrice ? "" : "Todavía no hay tarrinas en la carta: el Administrador debe ponerles precio.",
+        confirmText: "Guardar",
+        fields: [
+          { name: "on", label: "Este pedido es", type: "select", value: "si", options: [{ value: "si", label: "Para llevar" }, { value: "no", label: "Para comer aquí" }] },
+          { name: "who", label: "Nombre del cliente (opcional)", value: (current && current.name) || "", maxlength: 40, placeholder: "Ej. Juan" },
+          // Al marcarlo por primera vez se propone una tarrina por plato; el mesero la puede cambiar
+          ...boxes.map((p, k) => ({
+            name: "box" + k, label: `${p.name} · ${money(p.price)} cada una`, type: "tel", maxlength: 2,
+            value: String(has(order, p.id) || (boxes.length === 1 && !order.takeaway ? Math.min(dishes, 99) : 0)),
+            hint: "Cuántas se cobran en esta cuenta."
+          })),
+          ...(askPrice ? [{ name: "price", label: "Precio de cada tarrina (S/)", type: "money", placeholder: "Ej. 1.00", hint: "Se guarda en la carta. Después vuelve a tocar «Para llevar» y pon cuántas." }] : [])
+        ],
+        validate: v => boxes.some((p, k) => !/^\d{0,2}$/.test(v["box" + k].trim())) ? "Escribe cuántas tarrinas con un número, por ejemplo 2." :
+          askPrice && v.price.trim() && !(parseAmount(v.price) > 0) ? "Escribe un precio mayor a cero o déjalo vacío." : ""
+      });
+      if (!form) return;
+      const fresh = state.activeOrders[tableId];
+      if (!fresh || fresh.waiterName !== order.waiterName) { showToast("Ese pedido ya cambió. Ábrelo otra vez.", "warning"); return; }
+      const wasSent = fresh.items.some(i => i.sentToKitchen);
+      const before = JSON.stringify(takeawayOf(fresh));
+      if (form.on === "si") fresh.takeaway = { name: form.who.trim().slice(0, 40) };
+      else delete fresh.takeaway;
+      boxes.forEach((p, k) => {
+        const product = state.menu.find(x => x.id === p.id);
+        if (!product) return;
+        let diff = (Number(form["box" + k]) || 0) - has(fresh, p.id);
+        if (diff > 0) {
+          const open = fresh.items.find(i => i.productId === p.id && !i.sentToKitchen);
+          if (open) open.qty += diff;
+          else fresh.items.push({ uid: newItemUid(), productId: p.id, name: product.name, price: product.price, qty: diff, note: "", sentToKitchen: false, direct: true });
+          const table = state.tables.find(t => t.id === tableId);
+          if (table && table.status === "libre") table.status = "ocupada";
+        }
+        // Lo que ya se envió con la comanda solo lo descuenta el Administrador
+        fresh.items.filter(i => i.productId === p.id && (!i.sentToKitchen || isAdmin())).reverse().forEach(i => {
+          const less = Math.min(i.qty, Math.max(0, -diff));
+          i.qty -= less;
+          diff += less;
+        });
+        if (diff < 0) showToast(`${product.name}: ya se enviaron con el pedido. Solo el Administrador puede quitarlas.`, "warning");
+      });
+      fresh.items = fresh.items.filter(i => i.qty > 0);
+      if (askPrice && form.price.trim() && !state.menu.some(isContainer)) {
+        const price = parseAmount(form.price);
+        state.menu.push({ id: "p_" + Date.now(), name: "Tarrina", category: "Tarrinas", price, available: true });
+        addLog(`Agregó a la carta: Tarrina (${money(price)})`);
+      }
+      if (wasSent && before !== JSON.stringify(takeawayOf(fresh))) showToast("La comanda ya salió antes de este cambio. Avisa a cocina.", "warning");
       saveState();
       render();
     }
@@ -1999,6 +2096,7 @@
         methodDetail: String(checkoutModal.methodDetail || "").trim(),
         opCode: checkoutModal.opCode.trim(),
         items: order.items.map(i => ({ ...i })),
+        ...(takeawayOf(order) ? { takeaway: takeawayOf(order) } : {}),
         subtotal,
         discount,
         total,
@@ -2384,6 +2482,7 @@
           <div style="font-size:18px;font-weight:900;letter-spacing:1px">COMANDA COCINA</div>
           ${copy ? `<div style="font-size:14px;font-weight:900">*** REIMPRESIÓN ***</div>` : ""}
           <div style="font-size:22px;font-weight:900;margin:4px 0">${esc(t.tableName)}</div>
+          ${takeawayHtml(ticketTakeaway(t))}
         </div>
         <div style="border-top:1px dashed #000;margin:6px 0"></div>
         <div style="display:flex;justify-content:space-between"><span>Mesero:</span><span>${esc(t.waiterName)}</span></div>
@@ -2420,6 +2519,7 @@
           <div style="font-weight:800">PRECUENTA</div>
           <div>${esc(o.tableName)} · ${now.toLocaleDateString("es-PE")} ${now.toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" })}</div>
           <div>Atendió: ${esc(o.waiterName)}</div>
+          ${takeawayHtml(takeawayOf(o))}
         </div>
         <div style="border-top:1px dashed #000;margin:6px 0"></div>
         ${groupItems(o.items).map(i => `<div style="display:flex;justify-content:space-between;gap:10px"><span>${esc(i.qty)} x ${esc(i.name)}</span><span style="white-space:nowrap">${money((Number(i.qty) || 0) * (Number(i.price) || 0))}</span></div>`).join("")}
@@ -2525,6 +2625,7 @@
         </div>
         ${sep}
         ${row("Mesa:", esc(sale.tableName))}
+        ${sale.takeaway ? row("Para llevar:", esc(sale.takeaway.name || "Sí"), true) : ""}
         ${row("Atendió:", esc(sale.waiterName))}
         ${row("Cobró:", esc(sale.cashierName || ""))}
         ${sep}
@@ -2547,6 +2648,7 @@
         `*${state.businessName}*`,
         `Comprobante interno ${sale.id}`,
         `${sale.date} ${sale.time} · ${sale.tableName}`,
+        sale.takeaway ? `Para llevar${sale.takeaway.name ? ": " + sale.takeaway.name : ""}` : null,
         "",
         ...groupItems(sale.items).map(i => `${i.qty} x ${i.name} — ${money((Number(i.qty) || 0) * (Number(i.price) || 0))}`),
         "",
@@ -3358,7 +3460,7 @@
     // El + de algo ya enviado a cocina solo sirve en bebidas
     function canAddMore(item) {
       const product = state.menu.find(p => p.id === item.productId);
-      return isNewItem(item) || !product || isDrink(product);
+      return isNewItem(item) || !product || isDrink(product) || isContainer(product);
     }
 
     function countUnits(orders) {
@@ -4274,6 +4376,7 @@
       if (tickets.some(ticket => ticket.status === "listo")) return { key: "listo", label: "Listo", detail: "Revisar en Cocina" };
       if (tickets.length) return { key: "cocina", label: hasUnsent ? "Por enviar" : "Imprimiendo", detail: hasUnsent ? "Hay artículos nuevos sin enviar" : "Enviado · la comanda aún no sale en papel" };
       if (hasUnsent) return { key: "ocupada", label: "Borrador", detail: "Pedido guardado · aún no enviado" };
+      if (!order.items.some(item => item.sentToKitchen)) return { key: "ocupada", label: "Pedido abierto", detail: "Cuenta pendiente" };
       return { key: "ocupada", label: "Pedido abierto", detail: "Comanda impresa · cuenta pendiente" };
     }
 
@@ -4336,6 +4439,7 @@
                       <span class="pos-table-badge text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-950/70 text-slate-200">${display.label}</span>
                     </div>
                     <div class="text-xs text-slate-400 mt-1">${esc(t.zone)}</div>
+                    ${ord && ord.takeaway ? `<div class="mt-1.5 text-xs font-bold text-orange-300 truncate">🥡 Para llevar${ord.takeaway.name ? ` · ${esc(ord.takeaway.name)}` : ""}</div>` : ""}
                     ${ord && ord.items.length ? `<div class="mt-2 text-[11px] text-slate-400">Atiende: ${esc(ord.waiterName)}</div><div class="mt-2 pt-2 border-t border-slate-700/60 flex flex-wrap justify-between items-center gap-x-2 gap-y-1">
                       <span class="text-xs text-slate-300">${(n => n + (n === 1 ? " artículo" : " artículos"))(ord.items.reduce((a,b)=>a+b.qty,0))} · ${display.detail}</span>
                       <span class="font-bold text-sm text-orange-400 whitespace-nowrap ml-auto">S/ ${total.toFixed(2)}</span>
@@ -4354,6 +4458,7 @@
                   <p class="text-xs text-slate-400">Atiende: ${esc(selectedOrder.waiterName)} · Inicio: ${esc(selectedOrder.startedAt)}</p>
                 </div>
                 <div class="flex flex-wrap gap-2">
+                  ${["admin", "mesero"].includes(currentUser.role) ? `<button onclick="editTakeaway()" class="px-3 py-1.5 rounded-xl border text-xs font-bold text-left ${takeawayOf(selectedOrder) ? "border-orange-500 bg-orange-600 text-white" : "border-slate-700 bg-slate-800 text-slate-200"}">🥡 Para llevar${takeawayOf(selectedOrder) && takeawayOf(selectedOrder).name ? `: ${esc(takeawayOf(selectedOrder).name)}` : ""}</button>` : ""}
                   ${["admin", "mesero"].includes(currentUser.role) && selectedOrder.items.length ? `<button onclick="openTableMoveModal()" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white">Cambiar mesa</button>` : ""}
                   ${(currentUser.role === "admin" || (currentUser.role === "mesero" && selectedOrder.waiterName === currentUser.name)) && selectedOrder.items.every(item => !item.sentToKitchen) && !state.kitchenTickets.some(ticket => ticket.tableId === selectedOrder.tableId && ticket.status !== "entregado") ? `<button onclick="cancelUnsentDraftOrder()" class="px-3 py-1.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-xs font-bold text-red-300">Cancelar borrador</button>` : ""}
                   <button onclick="selectedTableId=null; render();" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-semibold text-slate-300">Cerrar Vista</button>
@@ -4403,8 +4508,9 @@
                         <div class="min-w-0 pr-2">
                           <div class="text-sm font-semibold text-white flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                             <span>${esc(item.name)}</span>
+                            ${isContainer(item) ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400">En la cuenta</span>` : `
                             ${item.extra ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400">+${item.extra} sin comanda</span>` : ""}
-                            ${!isNewItem(item) ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-400">En Cocina</span>` : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400">Nuevo</span>`}
+                            ${!isNewItem(item) ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-400">En Cocina</span>` : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400">Nuevo</span>`}`}
                           </div>
                           <div class="text-xs text-slate-400">S/ ${(item.price * item.qty).toFixed(2)}</div>
                           ${isNewItem(item) ? `<button onclick="setItemNote('${item.uid}')" class="mt-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold text-left ${item.note ? "border-orange-500/60 bg-orange-500/10 text-orange-300" : "border-slate-700 bg-slate-800 text-slate-200"}">📝 ${item.note ? esc(item.note) : "Agregar nota"}</button>`
@@ -4426,7 +4532,7 @@
                     <div data-fx="total" data-fxv="${selectedOrder.items.reduce((a,b)=>a+b.price*b.qty,0)}" class="text-2xl font-black text-white w-fit">S/ ${selectedOrder.items.reduce((a,b)=>a+b.price*b.qty,0).toFixed(2)}</div>
                   </div>
                   <div class="flex gap-2 w-full sm:w-auto">
-                    <button onclick="${selectedOrder.items.some(i => i.direct && !i.sentToKitchen) && !selectedOrder.items.some(isNewItem) ? "showToast('Las bebidas sumadas ya están en la cuenta. No hace falta enviarlas.')" : "sendOrderToKitchen()"}" ${kitchenSendBusy ? "disabled" : ""} class="flex-1 sm:flex-none px-4 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 font-bold text-sm text-white disabled:opacity-60 disabled:cursor-wait">
+                    <button onclick="${selectedOrder.items.some(i => i.direct && !i.sentToKitchen) && !selectedOrder.items.some(isNewItem) ? "showToast('Lo sumado ya está en la cuenta. No hace falta enviarlo.')" : "sendOrderToKitchen()"}" ${kitchenSendBusy ? "disabled" : ""} class="flex-1 sm:flex-none px-4 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 font-bold text-sm text-white disabled:opacity-60 disabled:cursor-wait">
                       ${kitchenSendBusy ? "Enviando…" : "Enviar a Cocina"}
                     </button>
                     ${canChargeOrders() && selectedOrder.items.length > 0 ? `
