@@ -3358,15 +3358,15 @@
         title: "Números de Yape y Plin", confirmText: "Guardar",
         fields: [
           { name: "yape", label: "Número de Yape", type: "tel", value: state.yapeNumber, maxlength: 20 },
-          { name: "plin", label: "Número de Plin", type: "tel", value: state.plinNumber, maxlength: 20 }
+          { name: "plin", label: "Número de Plin (vacío si no tiene)", type: "tel", value: state.plinNumber, maxlength: 20, hint: "Si lo dejas vacío, Plin no sale al cobrar." }
         ],
-        validate: v => bad(v.yape) || bad(v.plin) ? "Cada número debe tener 9 cifras y empezar con 9." : ""
+        validate: v => bad(v.yape) || (v.plin.trim() && bad(v.plin)) ? "Cada número debe tener 9 cifras y empezar con 9." : ""
       });
       if (!form) return;
       const show = value => clean(value).replace(/(\d{3})(?=\d)/g, "$1 ");
       state.yapeNumber = show(form.yape);
       state.plinNumber = show(form.plin);
-      addLog(`Cambió los números de cobro: Yape ${state.yapeNumber}, Plin ${state.plinNumber}`);
+      addLog(`Cambió los números de cobro: Yape ${state.yapeNumber}, Plin ${state.plinNumber || "no tiene"}`);
       saveState();
       render();
     }
@@ -4876,7 +4876,7 @@
             <div>
               <label class="text-xs font-bold text-slate-400 uppercase block mb-2">Método de Pago</label>
               <div class="grid grid-cols-2 gap-2">
-                ${(state.paymentMethods || DEFAULT_STATE.paymentMethods).map(m => `
+                ${(state.paymentMethods || DEFAULT_STATE.paymentMethods).filter(m => m !== "Plin" || state.plinNumber).map(m => `
                   <button onclick="checkoutModal.method='${m}'; render();" ${checkoutModal.method === m ? `data-fx="metodo" data-fxv="${m}"` : ""} class="py-2.5 rounded-xl font-bold text-sm border ${checkoutModal.method === m ? "bg-orange-600 border-orange-500 text-white" : "bg-slate-950 border-slate-800 text-slate-300"}">${m}</button>
                 `).join("")}
               </div>
@@ -5087,7 +5087,7 @@ ${renderSalesArchives()}
             </div>
             <div class="border-t border-slate-800 pt-3 flex flex-wrap items-center gap-3">
               ${isSafePhoto(state.yapeQr) ? `<img src="${state.yapeQr}" alt="QR de Yape" class="w-16 h-16 object-contain bg-white rounded-xl p-0.5" />` : ""}
-              <div class="flex-1 min-w-[180px]"><div class="text-sm font-semibold text-white">Cobro con Yape y Plin</div><div class="text-xs text-slate-400">Yape ${esc(state.yapeNumber)} · Plin ${esc(state.plinNumber)}. Sale en la pantalla de cobro.</div></div>
+              <div class="flex-1 min-w-[180px]"><div class="text-sm font-semibold text-white">Cobro con Yape y Plin</div><div class="text-xs text-slate-400">Yape ${esc(state.yapeNumber)} · Plin ${esc(state.plinNumber || "no tiene")}. Sale en la pantalla de cobro.</div></div>
               <button onclick="editWalletNumbers()" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white">Cambiar números</button>
               <label class="cursor-pointer px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-100">${state.yapeQr ? "Cambiar QR" : "Elegir QR"}<input id="yape-qr-input" type="file" accept="image/*" class="hidden" onchange="handleYapeQrUpload(this)" /></label>
               ${state.yapeQr ? `<button onclick="clearYapeQr()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-300">Quitar QR</button>` : ""}
