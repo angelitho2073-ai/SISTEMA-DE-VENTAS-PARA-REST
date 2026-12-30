@@ -41,12 +41,12 @@
       body > *:not(#print-ticket-area) { display: none !important; }
       #print-ticket-area {
         display: block !important; position: static; width: 66mm; margin: 0 auto; padding: 2mm 0 4mm;
-        background: #fff; color: #000; font-family: "Courier New", monospace; font-size: 12px; line-height: 1.35;
+        background: #fff; color: #000; font-family: "Courier New", monospace; font-size: 12px; font-weight: 700; line-height: 1.35;
       }
       #print-ticket-area * { color: #000 !important; }
       #print-ticket-area.report-print {
         width: 190mm; max-width: 190mm; padding: 0;
-        font-family: Arial, sans-serif; font-size: 10px;
+        font-family: Arial, sans-serif; font-size: 10px; font-weight: 400;
       }
       #print-ticket-area.report-print h2 { font-size: 13px; margin: 12px 0 4px; }
       #print-ticket-area.report-print table th,
@@ -563,7 +563,7 @@
       if (mode !== "report") {
         const probe = area.cloneNode(true);
         probe.id = "";
-        probe.style.cssText = "display:block;position:absolute;left:-10000px;top:0;width:66mm;padding:2mm 0 4mm;font-family:'Courier New',monospace;font-size:12px;line-height:1.35;visibility:hidden";
+        probe.style.cssText = "display:block;position:absolute;left:-10000px;top:0;width:66mm;padding:2mm 0 4mm;font-family:'Courier New',monospace;font-size:12px;font-weight:700;line-height:1.35;visibility:hidden";
         document.body.appendChild(probe);
         const heightMm = Math.ceil(probe.getBoundingClientRect().height * 25.4 / 96) + 8;
         probe.remove();
