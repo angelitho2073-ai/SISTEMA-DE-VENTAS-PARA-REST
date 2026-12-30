@@ -4095,12 +4095,29 @@
       return { key: "ocupada", label: "Pedido abierto", detail: "Comanda entregada · cuenta pendiente" };
     }
 
+    // Sin tildes ni mayúsculas, para que «chicharron» encuentre «Chicharrón»
+    function plainText(text) {
+      return String(text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    }
+
+    // «Ceviche mixto (Personal)», «(Mediano)» y «(Familiar)» son tres platos en la carta, pero el mesero los ve juntos
+    function groupSizes(products) {
+      const groups = new Map();
+      products.forEach(product => {
+        const match = /^(.+?) \((Personal|Mediano|Familiar)\)$/.exec(product.name);
+        const name = match ? match[1] : product.name, key = match ? `${product.category}|${name}` : product.id;
+        if (!groups.has(key)) groups.set(key, { name, sizes: [] });
+        groups.get(key).sizes.push({ product, size: match ? match[2] : "" });
+      });
+      return Array.from(groups.values());
+    }
+
     function renderTablesAndOrderView() {
       const selectedOrder = selectedTableId ? state.activeOrders[selectedTableId] : null;
       const categories = ["Todos", ...new Set(state.menu.map(p => p.category))];
       const filteredMenu = state.menu.filter(p => {
         const matchCat = menuCategoryFilter === "Todos" || p.category === menuCategoryFilter;
-        const matchSearch = p.name.toLowerCase().includes(menuSearchQuery.toLowerCase());
+        const matchSearch = plainText(p.name).includes(plainText(menuSearchQuery.trim()));
         return matchCat && matchSearch;
       });
 
@@ -4170,8 +4187,20 @@
                 </div>
               </div>
 
-              <div class="pos-menu-grid grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
-                ${filteredMenu.map(p => `
+              <div class="pos-menu-grid grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-80 overflow-y-auto pr-1">
+                ${groupSizes(filteredMenu).map(group => group.sizes.length > 1 ? `
+                  <div class="col-span-full p-3 rounded-xl border bg-slate-950 border-slate-800">
+                    <div class="font-semibold text-xs text-white">${esc(group.name)}</div>
+                    <div class="mt-2 grid grid-cols-3 gap-2">
+                      ${group.sizes.map(({ product: p, size }) => `
+                        <button onclick="addItemToOrder('${esc(p.id)}')" ${!canOrder(p) ? "disabled" : ""} class="py-2 px-1 rounded-lg border text-center transition ${canOrder(p) ? "bg-slate-800 border-slate-700 hover:border-orange-500 active:scale-95" : "bg-slate-950/40 border-slate-900 opacity-50 cursor-not-allowed"}">
+                          <span class="block text-[11px] text-slate-300">${size}</span>
+                          <span class="block text-xs font-bold ${canOrder(p) ? "text-orange-400" : "text-red-400"}">${canOrder(p) ? `S/ ${p.price.toFixed(2)}` : "AGOTADO"}</span>
+                        </button>
+                      `).join("")}
+                    </div>
+                  </div>
+                ` : (p => `
                   <button onclick="addItemToOrder('${esc(p.id)}')" ${!canOrder(p) ? "disabled" : ""} class="p-3 rounded-xl border text-left transition ${canOrder(p) ? "bg-slate-950 border-slate-800 hover:border-orange-500 active:scale-95" : "bg-slate-950/40 border-slate-900 opacity-50 cursor-not-allowed"}">
                     <div class="font-semibold text-xs text-white line-clamp-2">${esc(p.name)}</div>
                     <div class="mt-1.5 flex items-center justify-between">
@@ -4180,7 +4209,7 @@
                     </div>
                     ${stock[p.id] && canOrder(p) ? `<div class="mt-1 text-[11px] font-semibold ${stock[p.id].left <= LOW_STOCK ? "text-amber-300" : "text-slate-400"}">Quedan ${stock[p.id].left}</div>` : ""}
                   </button>
-                `).join("")}
+                `)(group.sizes[0].product)).join("")}
               </div>
 
               <div class="border-t border-slate-800 pt-3">
