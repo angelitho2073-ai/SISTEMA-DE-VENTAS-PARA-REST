@@ -2055,8 +2055,10 @@
       prefs[key] = !prefs[key];
       try { localStorage.setItem(PRINT_PREFS_KEY, JSON.stringify(prefs)); } catch (e) {}
       if (key === "autoComanda" && prefs.autoComanda) {
-        // Las comandas que ya están en pantalla no se imprimen de golpe; solo las nuevas
-        markKdsPrinted([...(state.kitchenTickets || []), ...(state.tableTransfers || []).slice(0, 100)].map(t => t.id));
+        // Lo que sigue en la lista es lo que no salió en papel: se imprime. Lo de hace más de 3 horas no, para no soltar papeles viejos.
+        const old = (state.kitchenTickets || []).filter(t => t.status !== "pendiente" || !(Date.now() - Number(t.timestamp) < 3 * 60 * 60 * 1000));
+        markKdsPrinted([...old, ...(state.tableTransfers || []).slice(0, 100)].map(t => t.id));
+        window.setTimeout(runAutoPrint, 300);
       }
       // Lo que se pidió antes de activar la opción no se imprime de golpe
       if (key === "printStation" && prefs.printStation) markPrintRequestsDone(pendingPrintRequests().map(log => log.id));
@@ -2244,7 +2246,8 @@
         earlyTargets.set(target, Date.now());
         markPrintRequestsDone([id]);
         earlyPrinted.set(id, Date.now());
-        queuePrint(html, () => reportPrinted(id, true));
+        if (comandaAlreadyComing(request)) { reportPrinted(id, true); return; }
+        queuePrint(html, () => { if (request.kind === "comanda") notePaperKds(request.targetId); reportPrinted(id, true); });
       });
     }
 
@@ -2262,7 +2265,7 @@
     function buildRequestedHtml({ kind, targetId }) {
       if (kind === "comanda") {
         const ticket = (state.kitchenTickets || []).find(t => t.id === targetId);
-        return ticket ? buildKitchenTicketHtml(ticket) : "";
+        return ticket ? buildKitchenTicketHtml(ticket, ticket.status === "entregado") : "";
       }
       if (kind === "ticket") {
         const sale = (state.salesHistory || []).find(s => s.id === targetId);
@@ -2279,8 +2282,9 @@
       if (!isAdmin() || !getPrintPrefs().printStation) return;
       pendingPrintRequests().forEach(log => {
         markPrintRequestsDone([log.id]);
+        if (comandaAlreadyComing(log.print)) { reportPrinted(log.id, true); return; }
         const html = buildRequestedHtml(log.print);
-        if (html) queuePrint(html, () => reportPrinted(log.id, true));
+        if (html) queuePrint(html, () => { if (log.print.kind === "comanda") notePaperKds(log.print.targetId); reportPrinted(log.id, true); });
         else {
           reportPrinted(log.id, false);
           showToast(`No encontré lo que ${log.user} pidió imprimir.`, "warning");
@@ -2293,6 +2297,65 @@
     let printQueueBusy = false;
     let printQueueAt = 0;
     let printQueueTimer = 0;
+    // En cocina nadie usa pantalla: la comanda que ya salió en papel se quita sola de la lista.
+    // Lo impreso se recuerda en este equipo, por si justo falla el internet al avisar a la nube.
+    const PAPER_KDS_KEY = "nortenito_paper_kds_v1";
+    function getPaperKds() {
+      try { return new Set(JSON.parse(localStorage.getItem(PAPER_KDS_KEY) || "[]")); } catch (e) { return new Set(); }
+    }
+    function notePaperKds(id) {
+      markKdsPrinted([id]);
+      try {
+        const set = getPaperKds();
+        set.add(id);
+        localStorage.setItem(PAPER_KDS_KEY, JSON.stringify(Array.from(set).slice(-300)));
+      } catch (e) {}
+      window.setTimeout(clearPrintedComandas, 300);
+    }
+
+    // Alguien tocó «Imprimir ahora» y la comanda igual sale sola: un solo papel, para que cocina no prepare doble
+    const comandaPrintedAt = new Map();
+    function comandaAlreadyComing({ kind, targetId }) {
+      if (kind !== "comanda" || !printsComandasHere()) return false;
+      autoPrintNewComandas();
+      return Date.now() - (comandaPrintedAt.get(targetId) || 0) < 15000;
+    }
+
+    function closeComanda(ticket) {
+      ticket.status = "entregado";
+      ticket.deliveredAt = new Date().toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" });
+      const table = state.tables.find(t => t.id === ticket.tableId);
+      if (table && table.status !== "libre" && !state.kitchenTickets.some(t => t.tableId === ticket.tableId && t.status !== "entregado")) table.status = "ocupada";
+    }
+
+    function clearPrintedComandas() {
+      if (!isAdmin() || !cloudConnected || archiveBusy || pendingSaves > 0) return;   // se reintenta en la próxima consulta
+      const paper = getPaperKds();
+      const done = (state.kitchenTickets || []).filter(t => t.status !== "entregado" && paper.has(t.id));
+      if (!done.length) return;
+      done.forEach(ticket => {
+        closeComanda(ticket);
+        addLog(`Imprimió la comanda de ${ticket.tableName} (${ticket.id})`);
+      });
+      saveState();
+      render();
+    }
+
+    async function dismissComanda(ticketId) {
+      if (!isAdmin()) return;
+      const shown = state.kitchenTickets.find(t => t.id === ticketId);
+      if (!shown) return;
+      if (!(await uiConfirm(`Cocina no recibirá el papel de ${shown.tableName}. Hazlo solo si ya les avisaste. La cuenta de la mesa no cambia.`,
+        { title: "¿Quitar sin imprimir?", confirmText: "Quitar", cancelText: "Volver", tone: "danger" }))) return;
+      const ticket = state.kitchenTickets.find(t => t.id === ticketId);
+      if (!ticket || ticket.status === "entregado") return;
+      closeComanda(ticket);
+      markKdsPrinted([ticket.id]);
+      addLog(`Quitó sin imprimir la comanda de ${ticket.tableName} (${ticket.id})`);
+      saveState();
+      render();
+    }
+
     function queuePrint(html, onPrinted) {
       printQueue.push({ html, onPrinted });
       if (!printQueueBusy) runPrintQueue();
@@ -2310,7 +2373,7 @@
       finally { printQueueAt = Date.now(); printQueueTimer = window.setTimeout(runPrintQueue, 1200); }
     }
 
-    function buildKitchenTicketHtml(t) {
+    function buildKitchenTicketHtml(t, copy = false) {
       const items = kitchenItems(t).map(i => `
         <div style="font-size:16px;font-weight:800;margin:4px 0">${esc(i.qty)} x ${esc(i.name)}</div>
         ${i.note ? `<div style="font-size:13px;font-weight:700;padding-left:12px">&gt;&gt; ${esc(i.note)}</div>` : ""}
@@ -2319,6 +2382,7 @@
         <div style="text-align:center">
           <div style="font-size:13px">${esc(state.businessName)}</div>
           <div style="font-size:18px;font-weight:900;letter-spacing:1px">COMANDA COCINA</div>
+          ${copy ? `<div style="font-size:14px;font-weight:900">*** REIMPRESIÓN ***</div>` : ""}
           <div style="font-size:22px;font-weight:900;margin:4px 0">${esc(t.tableName)}</div>
         </div>
         <div style="border-top:1px dashed #000;margin:6px 0"></div>
@@ -2335,9 +2399,9 @@
     function printKitchenTicket(ticketId) {
       const t = (state.kitchenTickets || []).find(x => x.id === ticketId);
       if (!t) { showToast("No encontré esa comanda.", "warning"); return; }
-      if (printsOnLaptop()) { requestRemotePrint("comanda", t.id, `la comanda de ${t.tableName}`); return; }
+      if (printsOnLaptop() || !isPrintingDevice()) { requestRemotePrint("comanda", t.id, `la comanda de ${t.tableName}`); return; }
       markKdsPrinted([t.id]);
-      printHtml(buildKitchenTicketHtml(t), "ticket");
+      if (printHtml(buildKitchenTicketHtml(t, t.status === "entregado"), "ticket")) notePaperKds(t.id);
     }
 
     function printPreBill(tableId) {
@@ -2389,6 +2453,7 @@
       try { checkPrintReceipts(); } catch (printError) {}
       publishStock();
       publishCashMark();
+      clearPrintedComandas();
       autoArchive();
     }
 
@@ -2436,8 +2501,8 @@
       if (!fresh.length) return;
       autoPrintBusy = true;
       try {
-        fresh.forEach(t => markKdsPrinted([t.id]));
-        fresh.forEach(t => queuePrint(buildKitchenTicketHtml(t)));
+        fresh.forEach(t => { markKdsPrinted([t.id]); comandaPrintedAt.set(t.id, Date.now()); });
+        fresh.forEach(t => queuePrint(buildKitchenTicketHtml(t), () => notePaperKds(t.id)));
       } finally {
         autoPrintBusy = false;
       }
@@ -4202,14 +4267,14 @@
       const tickets = state.kitchenTickets.filter(ticket => ticket.tableId === table.id && ticket.status !== "entregado");
       if (!order || !Array.isArray(order.items) || order.items.length === 0) {
         if (tickets.some(ticket => ticket.status === "listo")) return { key: "listo", label: "Listo", detail: "Comanda activa · revisar en Cocina" };
-        if (tickets.length) return { key: "cocina", label: "En Cocina", detail: "Comanda activa" };
+        if (tickets.length) return { key: "cocina", label: "En Cocina", detail: "La comanda aún no sale en papel" };
         return { key: "libre", label: "Libre", detail: "Disponible" };
       }
       const hasUnsent = order.items.some(isNewItem);
       if (tickets.some(ticket => ticket.status === "listo")) return { key: "listo", label: "Listo", detail: "Revisar en Cocina" };
-      if (tickets.length) return { key: "cocina", label: hasUnsent ? "Por enviar" : "En Cocina", detail: hasUnsent ? "Comanda activa · hay artículos nuevos" : "Comanda en preparación" };
+      if (tickets.length) return { key: "cocina", label: hasUnsent ? "Por enviar" : "Imprimiendo", detail: hasUnsent ? "Hay artículos nuevos sin enviar" : "Enviado · la comanda aún no sale en papel" };
       if (hasUnsent) return { key: "ocupada", label: "Borrador", detail: "Pedido guardado · aún no enviado" };
-      return { key: "ocupada", label: "Pedido abierto", detail: "Comanda entregada · cuenta pendiente" };
+      return { key: "ocupada", label: "Pedido abierto", detail: "Comanda impresa · cuenta pendiente" };
     }
 
     // Sin tildes ni mayúsculas, para que «chicharron» encuentre «Chicharrón»
@@ -4380,17 +4445,20 @@
 
     function renderKitchenView() {
       const activeTickets = state.kitchenTickets.filter(t => t.status !== "entregado");
+      const byHand = currentUser.role === "cocina";   // solo si algún día alguien usa el perfil Cocina en pantalla
+      const lastPrinted = state.kitchenTickets.filter(t => t.status === "entregado")
+        .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0)).slice(0, 12);
       return `
         <div class="space-y-4">
           <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
-              <h2 class="text-xl font-bold text-white">Cocina en vivo</h2>
-              <p class="text-xs text-slate-400">Los pedidos llegan solos cuando el mesero los envía</p>
+              <h2 class="text-xl font-bold text-white">Comandas de cocina</h2>
+              <p class="text-xs text-slate-400">Cada pedido se imprime solo y sale de esta lista. Lleva el papel al cocinero.</p>
             </div>
             <div class="flex items-center gap-2 flex-wrap lg:justify-end">
               <button onclick="togglePrintPref('autoComanda')" data-fx="pref:autoComanda" data-fxv="${getPrintPrefs().autoComanda}" class="px-3 py-1.5 rounded-full text-xs font-bold border ${getPrintPrefs().autoComanda ? "bg-emerald-600/20 border-emerald-500 text-emerald-300" : "bg-slate-900 border-slate-700 text-slate-300"}" title="Solo en este equipo">🖨️ Auto-imprimir comandas: ${getPrintPrefs().autoComanda ? "SÍ" : "NO"}</button>
               ${isAdmin() ? `<button onclick="togglePrintPref('printStation')" data-fx="pref:printStation" data-fxv="${getPrintPrefs().printStation}" class="px-3 py-1.5 rounded-full text-xs font-bold border ${getPrintPrefs().printStation ? "bg-emerald-600/20 border-emerald-500 text-emerald-300" : "bg-slate-900 border-slate-700 text-slate-300"}" title="Actívalo solo en la laptop que tiene la ticketera">📱 Imprimir lo que pidan los celulares: ${getPrintPrefs().printStation ? "SÍ" : "NO"}</button>` : ""}
-              <span class="px-3 py-1 rounded-full bg-orange-600/20 text-orange-400 text-xs font-bold">${activeTickets.length} ${activeTickets.length === 1 ? "comanda activa" : "comandas activas"}</span>
+              <span class="px-3 py-1 rounded-full bg-orange-600/20 text-orange-400 text-xs font-bold">${activeTickets.length} por imprimir</span>
             </div>
           </div>
 
@@ -4401,9 +4469,10 @@
 
           ${activeTickets.length === 0 ? `
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center text-slate-400">
-              No hay comandas pendientes en cocina en este momento.
+              ✅ Todo está impreso. No hay comandas pendientes.
             </div>
           ` : `
+            ${byHand ? "" : `<div class="rounded-2xl border border-amber-500/50 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"><b>Estas comandas aún no salen en papel.</b> Si no salen en unos segundos, revisa que la laptop de la ticketera tenga el programa abierto, el PIN puesto y papel.</div>`}
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               ${activeTickets.map(t => `
                 <div data-fx="comanda:${esc(t.id)}" data-fxv="${t.status}" data-state="${t.status}" class="pos-kds bg-slate-900 border-2 ${t.status === "listo" ? "border-emerald-500" : t.status === "preparando" ? "border-amber-500" : "border-red-500/70"} rounded-2xl p-4 flex flex-col justify-between">
@@ -4414,7 +4483,7 @@
                         <span class="ml-2 text-xs text-slate-400 whitespace-nowrap" title="${esc(t.id)}">#${esc(String(t.id).slice(-6))}</span>
                       </div>
                       <span class="text-xs font-bold px-2.5 py-1 rounded-full ${t.status === "listo" ? "bg-emerald-500/20 text-emerald-400" : t.status === "preparando" ? "bg-amber-500/20 text-amber-400" : "bg-red-500/20 text-red-400"}">
-                        ${t.status.toUpperCase()}
+                        ${byHand ? t.status.toUpperCase() : "POR IMPRIMIR"}
                       </span>
                     </div>
                     <div class="text-xs text-slate-400 mt-1">Mesero: ${esc(t.waiterName)} · Hora: ${esc(t.createdAt)}</div>
@@ -4429,14 +4498,18 @@
                   </div>
 
                   <div class="mt-4 pt-3 border-t border-slate-800 flex gap-2">
-                    <button onclick="printKitchenTicket('${esc(t.id)}')" ${printButtonAttrs("comanda", t.id, "🖨️", true)} title="Imprimir comanda" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 font-bold text-sm text-white">${printButtonText("comanda", t.id, "🖨️", true)}</button>
-                    ${t.status === "pendiente" ? `
+                    ${byHand ? "" : `
+                      <button onclick="printKitchenTicket('${esc(t.id)}')" ${printButtonAttrs("comanda", t.id, "🖨️ Imprimir ahora")} class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-bold text-sm text-white">${printButtonText("comanda", t.id, "🖨️ Imprimir ahora")}</button>
+                      ${isAdmin() ? `<button onclick="dismissComanda('${esc(t.id)}')" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 font-bold text-sm text-slate-200">Quitar</button>` : ""}
+                    `}
+                    ${byHand ? `<button onclick="printKitchenTicket('${esc(t.id)}')" ${printButtonAttrs("comanda", t.id, "🖨️", true)} title="Imprimir comanda" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 font-bold text-sm text-white">${printButtonText("comanda", t.id, "🖨️", true)}</button>` : ""}
+                    ${byHand && t.status === "pendiente" ? `
                       <button onclick="updateKitchenTicketStatus('${esc(t.id)}', 'preparando')" class="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 font-bold text-sm text-white">Empezar Preparación</button>
                     ` : ""}
-                    ${t.status === "preparando" ? `
+                    ${byHand && t.status === "preparando" ? `
                       <button onclick="updateKitchenTicketStatus('${esc(t.id)}', 'listo')" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-bold text-sm text-white">✅ Marcar Listo para Servir</button>
                     ` : ""}
-                    ${t.status === "listo" ? `
+                    ${byHand && t.status === "listo" ? `
                       <button onclick="updateKitchenTicketStatus('${esc(t.id)}', 'entregado')" class="w-full py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 font-bold text-sm text-white">Confirmar Entregado</button>
                     ` : ""}
                   </div>
@@ -4444,6 +4517,22 @@
               `).join("")}
             </div>
           `}
+
+          ${lastPrinted.length ? `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+              <h3 class="font-bold text-base text-white">Últimas comandas</h3>
+              <p class="text-xs text-slate-400 mb-3">Si se perdió un papel o se atascó la ticketera, imprímelo otra vez.</p>
+              <div class="space-y-2">
+                ${lastPrinted.map(t => `
+                  <div class="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5">
+                    <div class="min-w-0">
+                      <div class="text-sm font-bold text-white">${esc(t.tableName)} <span class="text-xs font-normal text-slate-400">· ${esc(t.createdAt)} · ${esc(t.waiterName)}</span></div>
+                      <div class="text-xs text-slate-300">${kitchenItems(t).map(i => `${esc(i.qty)} x ${esc(i.name)}${i.note ? ` <span class="text-orange-400">(${esc(i.note)})</span>` : ""}`).join(", ")}</div>
+                    </div>
+                    <button onclick="printKitchenTicket('${esc(t.id)}')" ${printButtonAttrs("comanda", t.id, "🖨️ Otra vez")} class="shrink-0 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white">${printButtonText("comanda", t.id, "🖨️ Otra vez")}</button>
+                  </div>`).join("")}
+              </div>
+            </div>` : ""}
         </div>
       `;
     }
