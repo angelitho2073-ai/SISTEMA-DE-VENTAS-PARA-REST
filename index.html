@@ -1404,10 +1404,12 @@
         pinBuffer = "";
         activeTab = currentUser.role === "admin" ? "admin" : currentUser.role === "cocina" ? "cocina" : currentUser.role === "caja" ? "caja" : "mesas";
         addLog("Inició sesión en el sistema (" + currentUser.role.toUpperCase() + ")", currentUser.name);
+        setCashMark();
         persistLocalState();
         render();
         saveState();
         scheduleAutoPrintPending();
+        window.setTimeout(remindOpenCash, 400);
       } catch (error) {
         pinBuffer = "";
         loginError = error.message || "No se pudo validar el PIN.";
@@ -1759,7 +1761,46 @@
     function cashRegisterBlocksCharging() {
       if (state.cashRegister.isOpen) return false;
       const seesCash = Boolean(currentUser && ["admin", "caja"].includes(currentUser.role));
-      return seesCash;
+      // Los meseros no reciben los datos de Caja: se guían por la marca que publica el equipo del Administrador
+      return seesCash || state.cajaAbierta === false;
+    }
+
+    // La nube solo deja escribir esta marca al Administrador. Si abre o cierra Caja, la pone al día la laptop.
+    function setCashMark() {
+      if (!isAdmin() || state.cajaAbierta === Boolean(state.cashRegister.isOpen)) return false;
+      state.cajaAbierta = Boolean(state.cashRegister.isOpen);
+      return true;
+    }
+
+    let cashMarkAt = 0;
+    function publishCashMark() {
+      if (!isAdmin() || !cloudConnected || archiveBusy || pendingSaves > 0 || state.cajaAbierta === Boolean(state.cashRegister.isOpen)) { cashMarkAt = 0; return; }
+      if (!cashMarkAt) { cashMarkAt = Date.now() + 1000; window.setTimeout(publishCashMark, 1100); return; }
+      if (Date.now() < cashMarkAt) return;
+      cashMarkAt = 0;
+      if (setCashMark()) saveState();
+    }
+
+    function renderCashClosedNotice() {
+      if (!canChargeOrders() || !state.shiftActive || !cashRegisterBlocksCharging()) return "";
+      const opens = ["admin", "caja"].includes(currentUser.role);
+      return `
+        <div role="status" class="mx-4 mt-4 md:mx-6 rounded-2xl border border-amber-500/50 bg-amber-500/10 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+          <div>
+            <div class="font-black text-sm text-amber-300">🔒 La caja está cerrada</div>
+            <div class="text-xs text-slate-300 mt-0.5">${opens ? "Ábrela para empezar a trabajar. Mientras esté cerrada, nadie puede cobrar." : "Puedes tomar pedidos. Para cobrar, pide al Administrador que abra la caja."}</div>
+          </div>
+          ${opens ? `<button onclick="openCashRegister()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-black text-white">Abrir caja</button>` : ""}
+        </div>`;
+    }
+
+    // Al entrar con PIN: recuerda abrir la caja a quien puede abrirla
+    async function remindOpenCash() {
+      if (!currentUser || !["admin", "caja"].includes(currentUser.role) || !state.shiftActive || state.cashRegister.isOpen) return;
+      const session = posSession;
+      const open = await uiConfirm("Ábrela para empezar a trabajar. Mientras esté cerrada, nadie puede cobrar.\nTen contado el sencillo con el que empiezas.",
+        { title: "La caja está cerrada", confirmText: "Abrir caja", cancelText: "Ahora no" });
+      if (open && currentUser && posSession === session) openCashRegister();
     }
 
     function openCheckout(tableId) {
@@ -1768,7 +1809,8 @@
         return;
       }
       if (cashRegisterBlocksCharging()) {
-        alert("Caja está cerrada. El Administrador o Caja debe abrirla e ingresar el fondo inicial antes de cobrar.");
+        alert("La caja está cerrada. Pide al Administrador que la abra para poder cobrar.");
+        if (!["admin", "caja"].includes(currentUser.role)) pollSoon();   // por si la acaban de abrir
         return;
       }
       const order = state.activeOrders[tableId];
@@ -1802,6 +1844,7 @@
         if (posSession !== session || !currentUser) return false;
         if (state.salesHistory.some(s => s.id === sale.id)) { ok = true; break; }   // sí había llegado
         const order = state.activeOrders[tableId];
+        if (cashRegisterBlocksCharging()) break;   // cerraron la caja mientras se cobraba
         if (!cloudConnected || !order || order.waiterName !== sale.waiterName || order.tableName !== sale.tableName || !sameItems(order.items, sale.items)) break;
         sale.items = order.items.map(i => ({ ...i }));
         state.salesHistory.unshift(sale);
@@ -1835,6 +1878,7 @@
         title: `NO se cobró ${sale.tableName}`,
         message: !cloudConnected
           ? `Se cortó el internet y no se pudo confirmar. Cuando vuelva, mira ${sale.tableName}: si sigue ocupada, vuelve a tocar Cobrar Mesa. Si ya está libre, sí quedó cobrada.`
+          : open && cashRegisterBlocksCharging() ? `Cerraron la caja mientras cobrabas. ${sale.tableName} sigue abierta y no se registró ningún cobro. Pide al Administrador que abra la caja.`
           : repriced ? `El precio de ${repriced.name} cambió en la carta después de pedirlo. ${sale.tableName} sigue abierta: esta mesa la debe cobrar el Administrador.`
           : open ? `El pedido cambió mientras cobrabas. ${sale.tableName} sigue abierta y no se registró ningún cobro. Revisa el pedido y vuelve a tocar Cobrar Mesa.`
           : `No se registró este cobro y ${sale.tableName} ya no tiene ese pedido. Revisa con Caja si otra persona la cobró.`,
@@ -2275,6 +2319,7 @@
       try { sendPrintReceipts(); printEarlyRequests(); printRequestedByPhones(); } catch (printError) {}
       try { checkPrintReceipts(); } catch (printError) {}
       publishStock();
+      publishCashMark();
       autoArchive();
     }
 
@@ -2530,6 +2575,7 @@
         openingCash,
         expenses: []
       };
+      setCashMark();
       addLog(`Abrió Caja con fondo inicial de S/ ${openingCash.toFixed(2)}`);
       saveState();
       render();
@@ -2633,6 +2679,7 @@
       state.cashRegister.openedBy = "";
       state.cashRegister.expenses = [];
       state.cashRegister.lastClosedAtMs = closedAtMs;
+      setCashMark();
       addLog(`Realizó cierre/arqueo de caja ${closure.id} (Diferencia: S/ ${closure.diff.toFixed(2)})`);
       const saving = saveState();
       render();
@@ -3957,6 +4004,7 @@
               </div>
               <button onclick="logout()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-red-400 font-semibold">Salir</button>
             </header>
+            ${renderCashClosedNotice()}
 
             <div class="pos-view p-4 md:p-6 flex-1 max-w-7xl w-full mx-auto">
               ${activeTab === "mesas" ? renderTablesAndOrderView() : ""}
