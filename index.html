@@ -15,6 +15,12 @@
     * { -webkit-tap-highlight-color: transparent; }
     body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
+    /* Barra siempre a la vista: con mouse es la única forma de saber que hay más categorías */
+    .pos-cats { padding-bottom: 10px; }
+    .pos-cats::-webkit-scrollbar { height: 12px; }
+    .pos-cats::-webkit-scrollbar-track { background: #1e293b; border-radius: 999px; }
+    .pos-cats::-webkit-scrollbar-thumb { background: #e66b35; border-radius: 999px; border: 2px solid #1e293b; }
+    .pos-cats::-webkit-scrollbar-thumb:hover { background: #ff8a52; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     .login-layout {
       min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(360px, .95fr);
@@ -4083,6 +4089,15 @@
     const scrollAreas = root => [...root.querySelectorAll(".overflow-y-auto, .overflow-x-auto")];
     const typingFields = root => [...root.querySelectorAll("input:not([type=file]), textarea")];
 
+    // La rueda del mouse sobre las categorías las mueve de lado; al llegar al final sigue bajando la página
+    document.addEventListener("wheel", event => {
+      const strip = event.target.closest && event.target.closest(".pos-cats");
+      if (!strip || event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      const before = strip.scrollLeft;
+      strip.scrollLeft += event.deltaMode === 1 ? event.deltaY * 30 : event.deltaY;
+      if (strip.scrollLeft !== before) event.preventDefault();
+    }, { passive: false });
+
     function rememberScreen(root) {
       const field = document.activeElement;
       const fields = typingFields(root);
@@ -4467,7 +4482,7 @@
 
               <div class="space-y-2">
                 <input type="text" value="${menuSearchQuery}" oninput="menuSearchQuery=this.value; render();" placeholder="Buscar plato o bebida..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-orange-500" />
-                <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                <div class="pos-cats flex gap-1.5 overflow-x-auto">
                   ${categories.map(c => `
                     <button onclick="menuCategoryFilter='${c}'; render();" ${menuCategoryFilter === c ? `data-fx="categoria" data-fxv="${c}"` : ""} class="px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${menuCategoryFilter === c ? "bg-orange-600 text-white" : "bg-slate-800 text-slate-300"}">${c}</button>
                   `).join("")}
