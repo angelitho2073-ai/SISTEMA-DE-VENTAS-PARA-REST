@@ -821,6 +821,32 @@
       return { ...payload, state: next, baseState: base };
     }
 
+    // Mientras el mesero va tocando platos no hace falta un guardado por cada toque: se espera un momento y viajan
+    // juntos. Así la fila de guardados es corta y las comandas de todos llegan antes. Enviar a Cocina, cobrar,
+    // cambiar de mesa, cerrar la vista o apagar la pantalla guardan al instante.
+    const ITEMS_REST_MS = 1500;
+    const ITEMS_REST_MAX_MS = 6000;
+
+    function onlyAddsItems(base, latest) {
+      if (!changedKeys(base, latest).every(key => ["auditLogs", "cloudConfig", "activeOrders", "tables"].includes(key))) return false;
+      return Object.keys(base.activeOrders || {}).every(tableId => (latest.activeOrders || {})[tableId]);
+    }
+
+    async function waitForMoreItems(base, first, session) {
+      const until = Date.now() + ITEMS_REST_MAX_MS;
+      let seen = 0, restUntil = 0;
+      while (Date.now() < until && session === posSession && selectedTableId && !document.hidden && !logoutInProgress
+        && !kitchenSendBusy && !checkoutModal && !tableMoveModal) {
+        if (pendingSaves !== seen) {
+          if (!onlyAddsItems(base, seen ? state : first)) return;
+          seen = pendingSaves;
+          restUntil = Date.now() + ITEMS_REST_MS;
+        }
+        if (Date.now() >= restUntil) return;
+        await new Promise(resolve => window.setTimeout(resolve, 40));
+      }
+    }
+
     async function callSecureApi(action, payload = {}, session = posSession, roomId = state.cloudConfig.roomId) {
       if (action !== "save" || !payload.state || !payload.baseState) return requestSecureApi(action, payload, session, roomId);
       if (!session || session !== posSession || roomId !== state.cloudConfig.roomId || pendingSaves < 1) {
@@ -835,6 +861,7 @@
       savesCovered = null;
       const base = sentBefore && sentBefore.session === session ? sentBefore.state : payload.baseState;
       sentBefore = null;
+      await waitForMoreItems(base, payload.state, session);
       let next = payload.state;
       let covered = 0;
       if (pendingSaves > 1) {
@@ -880,10 +907,25 @@
     function hearTurn(note, finished) {
       const id = note && note.id, number = Number(note && note.number);
       if (typeof id !== "string" || id.length > 40) return;
+      lastOtherSaveAt = Date.now();
       if (finished) { otherTurns.delete(id); return; }
       if (!Number.isInteger(number) || number < 1 || number > 1e9 || (otherTurns.size >= 40 && !otherTurns.has(id))) return;
       turnCount = Math.max(turnCount, number);
       otherTurns.set(id, { number, heardAt: Date.now() });
+    }
+
+    // Los apuntes de la laptop (comanda ya impresa, recibos, bebidas) no son urgentes: esperan a que los meseros
+    // terminen de guardar. Mientras la laptop guarda no recibe comandas, y los meseros tendrían que esperarla.
+    const CALM_SAVE_MS = 3000;
+    const CALM_SAVE_MAX_MS = 25000;
+    let lastOtherSaveAt = 0;
+    let calmWantedAt = 0;
+
+    function calmToSave() {
+      const now = Date.now();
+      if (!calmWantedAt) calmWantedAt = now;
+      if (pendingSaves > 0 || soonTimer || printQueueBusy) return false;
+      return now - lastOtherSaveAt >= CALM_SAVE_MS || now - calmWantedAt >= CALM_SAVE_MAX_MS;
     }
 
     function askTurn(roomId) {
@@ -1116,12 +1158,25 @@
       }
     }
 
+    // La mesa recién abierta todavía no tiene platos ni está en la nube: que un cambio de otro equipo no la cierre
+    let justOpened = null;
+    function keepJustOpenedTable() {
+      if (!justOpened) return;
+      const { tableId } = justOpened;
+      const order = state.activeOrders[tableId];
+      const table = state.tables.find(t => t.id === tableId);
+      if (selectedTableId !== tableId || !currentUser || !table || (order && order.items.length)) { justOpened = null; return; }
+      if (!order && table.status === "libre") state.activeOrders[tableId] = { ...justOpened, items: [] };
+    }
+
     async function pollSecureState() {
       if (!currentUser || !posSession || cloudPollBusy || pendingSaves > 0) return;
       cloudPollBusy = true;
       try {
         const result = await callSecureApi("get", { knownUpdatedAt: remoteUpdatedAt });
         cloudConnected = true;
+        // Se tocó un plato mientras llegaban los datos: pintarlos borraría ese plato. Se piden de nuevo tras guardar
+        if (pendingSaves > 0) { if (result.changed) pollSoon(); return; }
         if (result.updatedAt) remoteUpdatedAt = result.updatedAt;
         if (result.changed && result.state) {
           const localCloud = state.cloudConfig;
@@ -1308,6 +1363,7 @@
       if (soonTimer && Date.now() - soonSince > 1000) runSoonPoll();
       if (printQueueBusy && Date.now() - printQueueAt > 2500) runPrintQueue();
       printAfterOwnSave();
+      if (calmWantedAt && !cloudPollBusy && calmToSave()) { clearPrintedComandas(); sendPrintReceipts(); publishStock(); if (!pendingSaves) calmWantedAt = 0; }
       if (!currentUser || Date.now() - lastPollAt < pollDelayMs()) return;
       lastPollAt = Date.now();
       pollSecureState();
@@ -1509,6 +1565,7 @@
           startedAt: new Date().toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" }),
           items: []
         };
+        justOpened = state.activeOrders[tableId];
       }
       render();
     }
@@ -2272,7 +2329,8 @@
       const confirmed = (lastSyncedState && lastSyncedState.printReceipts) || {};
       Object.keys(receiptsToSend).forEach(id => { if (confirmed[id]) delete receiptsToSend[id]; });
       const ready = Object.fromEntries(Object.entries(receiptsToSend).filter(([id]) => !receiptCanWait(id)));
-      if (!Object.keys(ready).length || !isAdmin()) return;
+      if (!Object.keys(ready).length || !isAdmin() || !calmToSave()) return;
+      calmWantedAt = 0;
       const all = Object.entries({ ...(state.printReceipts || {}), ...ready });
       state.printReceipts = Object.fromEntries(all.sort((a, b) => a[1].at - b[1].at).slice(-60));
       saveState();
@@ -2436,7 +2494,8 @@
       if (!isAdmin() || !cloudConnected || archiveBusy || pendingSaves > 0) return;   // se reintenta en la próxima consulta
       const paper = getPaperKds();
       const done = (state.kitchenTickets || []).filter(t => t.status !== "entregado" && paper.has(t.id));
-      if (!done.length) return;
+      if (!done.length || !calmToSave()) return;
+      calmWantedAt = 0;
       done.forEach(ticket => {
         closeComanda(ticket);
         addLog(`Imprimió la comanda de ${ticket.tableName} (${ticket.id})`);
@@ -3592,7 +3651,8 @@
       if (!state.menu.some(p => p.stock && (p.stock.sold !== (units[p.id] || 0) || p.stock.at !== (last[p.id] || 0)))) { stockPublishAt = 0; return; }
       if (!stockPublishAt) { stockPublishAt = Date.now() + 1500; return; }
       if (Date.now() < stockPublishAt) return;
-      stockPublishAt = 0;
+      if (!calmToSave()) return;
+      calmWantedAt = stockPublishAt = 0;
       noteSoldStock();
       saveState();
     }
@@ -4248,6 +4308,7 @@
     }
 
     function render() {
+      keepJustOpenedTable();
       const root = document.getElementById("app");
       let before = null;
       try { before = rememberScreen(root); } catch (error) {}
