@@ -1364,6 +1364,7 @@
       if (printQueueBusy && Date.now() - printQueueAt > 2500) runPrintQueue();
       printAfterOwnSave();
       if (calmWantedAt && !cloudPollBusy && calmToSave()) { clearPrintedComandas(); sendPrintReceipts(); publishStock(); if (!pendingSaves) calmWantedAt = 0; }
+      if (currentUser && isAdmin() && Date.now() - lastPagoCheckAt > 5 * 60 * 1000) { lastPagoCheckAt = Date.now(); avisoPagoMensual(); }
       if (!currentUser || Date.now() - lastPollAt < pollDelayMs()) return;
       lastPollAt = Date.now();
       pollSecureState();
@@ -1503,6 +1504,7 @@
         saveState();
         scheduleAutoPrintPending();
         window.setTimeout(remindOpenCash, 400);
+        window.setTimeout(avisoPagoMensual, 1200);
       } catch (error) {
         pinBuffer = "";
         loginError = error.message || "No se pudo validar el PIN.";
@@ -2024,6 +2026,46 @@
     }
 
     // Al entrar con PIN: recuerda abrir la caja a quien puede abrirla
+    // ===== Aviso de pago mensual (soporte y nube) =====
+    // Se paga el último día del mes. El aviso sale los 2 días antes, 2 veces al día, solo al Administrador.
+    const PAGO_AVISO_KEY = "nortenito_pago_aviso_v1";
+    const PAGO_MONTO = "S/ 150";
+    const PAGO_SEP_MS = 3 * 60 * 60 * 1000;   // separación entre los 2 avisos del día
+    let lastPagoCheckAt = 0;
+
+    // Último día del mes menos hoy: 2 o 1 en los días de aviso; 0 el resto (sirve para febrero y meses de 30)
+    function pagoFaltanDias() {
+      const now = new Date();
+      const ultimoDia = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+      const faltan = ultimoDia - now.getDate();
+      return faltan === 2 || faltan === 1 ? faltan : 0;
+    }
+
+    function hoyTexto() {
+      const now = new Date();
+      return now.getFullYear() + "-" + (now.getMonth() + 1) + "-" + now.getDate();
+    }
+
+    async function avisoPagoMensual() {
+      if (!isAdmin()) return;
+      const faltan = pagoFaltanDias();
+      if (!faltan) return;
+      let registro = {};
+      try { registro = JSON.parse(localStorage.getItem(PAGO_AVISO_KEY) || "{}"); } catch (error) {}
+      if (registro.dia !== hoyTexto()) registro = { dia: hoyTexto(), veces: 0, ultimo: 0 };
+      if (registro.veces >= 2) return;
+      if (registro.veces > 0 && Date.now() - (registro.ultimo || 0) < PAGO_SEP_MS) return;
+      registro.veces += 1;
+      registro.ultimo = Date.now();
+      try { localStorage.setItem(PAGO_AVISO_KEY, JSON.stringify(registro)); } catch (error) {}
+      const cuando = faltan === 2 ? "en 2 días" : "mañana";
+      await uiDialog({
+        title: "💳 Recordatorio de pago",
+        message: `El soporte y el almacenamiento en la nube de ${state.businessName} se pagan el último día del mes: ${PAGO_MONTO}.\n\nEl pago vence ${cuando}. Recuerda hacerlo para que el sistema siga funcionando con normalidad.`,
+        confirmText: "Entendido", cancelText: false
+      });
+    }
+
     async function remindOpenCash() {
       if (!currentUser || !["admin", "caja"].includes(currentUser.role) || !state.shiftActive || state.cashRegister.isOpen) return;
       const session = posSession;
