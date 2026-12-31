@@ -2031,6 +2031,7 @@
     const PAGO_AVISO_KEY = "nortenito_pago_aviso_v1";
     const PAGO_MONTO = "S/ 150";
     const PAGO_SEP_MS = 3 * 60 * 60 * 1000;   // separación entre los 2 avisos del día
+    const PAGO_DESDE_MS = new Date(2027, 0, 1).getTime();   // el aviso recién empieza en enero 2027 (en diciembre no sale)
     let lastPagoCheckAt = 0;
 
     // Último día del mes menos hoy: 2 o 1 en los días de aviso; 0 el resto (sirve para febrero y meses de 30)
@@ -2048,6 +2049,7 @@
 
     async function avisoPagoMensual() {
       if (!isAdmin()) return;
+      if (Date.now() < PAGO_DESDE_MS) return;
       const faltan = pagoFaltanDias();
       if (!faltan) return;
       let registro = {};
