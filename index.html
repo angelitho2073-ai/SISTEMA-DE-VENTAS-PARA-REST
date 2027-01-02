@@ -1665,8 +1665,8 @@
       if (!prod || !prod.available || drinkRunOut(productId)) return;
       const order = state.activeOrders[selectedTableId];
       const same = order.items.filter(i => i.productId === productId && (i.note || "") === note);
-      // Bebida que la mesa ya pidió antes: solo se suma a la cuenta (direct), sin comanda nueva
-      const direct = isContainer(prod) || isDrink(prod) && order.items.some(i => i.productId === productId && (i.sentToKitchen || i.direct)) && !same.some(isNewItem);
+      // Las bebidas y envases nunca van a Cocina: siempre se suman a la cuenta (direct), sin comanda.
+      const direct = isContainer(prod) || isDrink(prod);
       const existing = same.find(i => !i.sentToKitchen && Boolean(i.direct) === direct);
       if (existing) {
         existing.qty += 1;
@@ -1929,20 +1929,27 @@
       }
       kitchenSendBusy = true;
       pendingItems.forEach(i => { i.sentToKitchen = true; });
-      const ticket = {
-        id: "KDS-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8),
-        tableId: order.tableId,
-        tableName: order.tableName,
-        waiterName: order.waiterName,
-        createdAt: new Date().toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" }),
-        timestamp: Date.now(),
-        status: "pendiente",
-        items: pendingItems.map(i => ({ ...i }))
-      };
-      const tbl = state.tables.find(t => t.id === selectedTableId);
-      tbl.status = "cocina";
-      state.kitchenTickets.unshift(ticket);
-      addLog(`Envió comanda ${ticket.id} (${order.tableName}) a cocina`);
+      // Las bebidas y envases (direct) no van a Cocina: solo suman a la cuenta. La comanda lleva solo comida.
+      const foodItems = pendingItems.filter(i => !i.direct);
+      let ticket = null;
+      if (foodItems.length) {
+        ticket = {
+          id: "KDS-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8),
+          tableId: order.tableId,
+          tableName: order.tableName,
+          waiterName: order.waiterName,
+          createdAt: new Date().toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" }),
+          timestamp: Date.now(),
+          status: "pendiente",
+          items: foodItems.map(i => ({ ...i }))
+        };
+        const tbl = state.tables.find(t => t.id === selectedTableId);
+        if (tbl) tbl.status = "cocina";
+        state.kitchenTickets.unshift(ticket);
+        addLog(`Envió comanda ${ticket.id} (${order.tableName}) a cocina`);
+      } else {
+        addLog(`Sumó bebidas a la cuenta de ${order.tableName} (sin comanda)`);
+      }
       render();
       let confirmed = false;
       try {
@@ -1954,7 +1961,7 @@
       }
       if (confirmed) {
         playBeep(920);
-        showToast(`Comanda de ${order.tableName} enviada a Cocina.`, "success");
+        showToast(ticket ? `Comanda de ${order.tableName} enviada a Cocina.` : `Bebidas de ${order.tableName} sumadas a la cuenta.`, "success");
       }
       render();
     }
